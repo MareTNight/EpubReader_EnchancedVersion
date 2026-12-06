@@ -1,0 +1,198 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { VoicePreset } from '../audio/ttsEngine';
+
+export type StudyStatus = 'none' | 'learning' | 'saved' | 'known';
+export type TranslationProvider = 'google' | 'deepl' | 'openai';
+export type TranslationTargetLang = 'vi' | 'en' | 'both';
+export type CustomBgType = 'none' | 'image' | 'video' | 'ambient-sakura' | 'ambient-rain' | 'ambient-stars';
+export type L2dMode = 'hibiki-l2d' | 'builtin-sakura' | 'custom-l2d-zip' | 'custom-media' | 'custom-html';
+
+export interface AppSettings {
+  language: 'vi' | 'en';
+  theme: 'light' | 'dark' | 'sepia';
+  writingMode: 'vertical' | 'horizontal';
+  fontSize: number;
+  lineHeight: number;
+  fontFamily: string;
+  showFurigana: boolean;
+  showHighlights: boolean;
+  hideKnown: boolean;
+  hideKnownVocab: boolean;
+  showBasicParticles: boolean;
+  shiftHoverLookup: boolean;
+  sidebarWidth: number;
+  sidebarOpen: boolean;
+  groupMode: 'grouped' | 'order';
+  customDictionaryPath?: string;
+  translationProvider: TranslationProvider;
+  translationTargetLang: TranslationTargetLang;
+  translationApiKey?: string;
+  translationEndpoint?: string;
+  translationModel?: string;
+  // Audio / Pronunciation
+  voicePreset: VoicePreset;
+  voiceSpeed: number;
+  voicePitchShift: number;
+  voicevoxUrl: string;
+  voicevoxSpeaker: number;
+  autoPlaySrsAudio: boolean;
+  // Custom Background & Live2D Companion
+  customBgType: CustomBgType;
+  customBgUrl: string;
+  customBgOpacity: number;
+  customBgBlur: number;
+  l2dEnabled: boolean;
+  l2dMode: L2dMode;
+  l2dCustomUrl: string;
+  l2dScale: number;
+  // SRS Active Deck
+  activeDeckId: string;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  language: 'vi',
+  theme: 'sepia',
+  writingMode: 'vertical',
+  fontSize: 22,
+  lineHeight: 1.85,
+  fontFamily: '"Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", "MS PMincho", serif',
+  showFurigana: true,
+  showHighlights: true,
+  hideKnown: true,
+  hideKnownVocab: false,
+  showBasicParticles: false,
+  shiftHoverLookup: true,
+  sidebarWidth: 450,
+  sidebarOpen: true,
+  groupMode: 'grouped',
+  translationProvider: 'google',
+  translationTargetLang: 'vi',
+  translationApiKey: '',
+  translationEndpoint: 'https://api.openai.com/v1/chat/completions',
+  translationModel: 'gpt-4o-mini',
+  voicePreset: 'anime-female',
+  voiceSpeed: 1.0,
+  voicePitchShift: 0,
+  voicevoxUrl: 'http://127.0.0.1:50021',
+  voicevoxSpeaker: 8,
+  autoPlaySrsAudio: true,
+  customBgType: 'none',
+  customBgUrl: '',
+  customBgOpacity: 0.28,
+  customBgBlur: 2,
+  l2dEnabled: true,
+  l2dMode: 'hibiki-l2d',
+  l2dCustomUrl: '',
+  l2dScale: 1.0,
+  activeDeckId: 'default-immersion',
+};
+
+export class StudyStore {
+  private readonly settingsPath: string;
+  private readonly statusesPath: string;
+  private readonly vocabStatusesPath: string;
+  private settings: AppSettings;
+  private statuses: Record<string, StudyStatus>;
+  private vocabStatuses: Record<string, StudyStatus>;
+
+  constructor(userDataDir: string) {
+    fs.mkdirSync(userDataDir, { recursive: true });
+    this.settingsPath = path.join(userDataDir, 'settings.json');
+    this.statusesPath = path.join(userDataDir, 'grammar-statuses.json');
+    this.vocabStatusesPath = path.join(userDataDir, 'vocab-statuses.json');
+    this.settings = this.loadSettings();
+    this.statuses = this.loadRecord(this.statusesPath);
+    this.vocabStatuses = this.loadRecord(this.vocabStatusesPath);
+  }
+
+  private loadSettings(): AppSettings {
+    if (!fs.existsSync(this.settingsPath)) return { ...DEFAULT_SETTINGS };
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.settingsPath, 'utf8'));
+      return { ...DEFAULT_SETTINGS, ...parsed };
+    } catch {
+      return { ...DEFAULT_SETTINGS };
+    }
+  }
+
+  private loadRecord(filePath: string): Record<string, StudyStatus> {
+    if (!fs.existsSync(filePath)) return {};
+    try {
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  getSettings(): AppSettings {
+    return { ...this.settings };
+  }
+
+  saveSettings(patch: Partial<AppSettings>): AppSettings {
+    this.settings = { ...this.settings, ...patch };
+    fs.writeFileSync(this.settingsPath, JSON.stringify(this.settings, null, 2), 'utf8');
+    return this.getSettings();
+  }
+
+  getStatuses(): Record<string, StudyStatus> {
+    return { ...this.statuses };
+  }
+
+  setStatus(grammarKey: string, status: StudyStatus): Record<string, StudyStatus> {
+    if (status === 'none') delete this.statuses[grammarKey];
+    else this.statuses[grammarKey] = status;
+    fs.writeFileSync(this.statusesPath, JSON.stringify(this.statuses, null, 2), 'utf8');
+    return this.getStatuses();
+  }
+
+  getVocabStatuses(): Record<string, StudyStatus> {
+    return { ...this.vocabStatuses };
+  }
+
+  setVocabStatus(vocabId: string, status: StudyStatus): Record<string, StudyStatus> {
+    if (status === 'none') delete this.vocabStatuses[vocabId];
+    else this.vocabStatuses[vocabId] = status;
+    fs.writeFileSync(this.vocabStatusesPath, JSON.stringify(this.vocabStatuses, null, 2), 'utf8');
+    return this.getVocabStatuses();
+  }
+
+  mergeStatuses(
+    incomingGrammar?: Record<string, StudyStatus>,
+    incomingVocab?: Record<string, StudyStatus>
+  ): { mergedGrammar: number; mergedVocab: number } {
+    let mergedGrammar = 0;
+    let mergedVocab = 0;
+
+    if (incomingGrammar && typeof incomingGrammar === 'object') {
+      for (const [k, v] of Object.entries(incomingGrammar)) {
+        if (v && v !== 'none' && this.statuses[k] !== v) {
+          this.statuses[k] = v;
+          mergedGrammar++;
+        }
+      }
+      if (mergedGrammar > 0) {
+        fs.writeFileSync(this.statusesPath, JSON.stringify(this.statuses, null, 2), 'utf8');
+      }
+    }
+
+    if (incomingVocab && typeof incomingVocab === 'object') {
+      for (const [k, v] of Object.entries(incomingVocab)) {
+        if (v && v !== 'none' && this.vocabStatuses[k] !== v) {
+          this.vocabStatuses[k] = v;
+          mergedVocab++;
+        }
+      }
+      if (mergedVocab > 0) {
+        fs.writeFileSync(
+          this.vocabStatusesPath,
+          JSON.stringify(this.vocabStatuses, null, 2),
+          'utf8'
+        );
+      }
+    }
+
+    return { mergedGrammar, mergedVocab };
+  }
+}

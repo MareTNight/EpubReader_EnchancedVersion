@@ -1,0 +1,39 @@
+appId: com.ttsu.grammar.reader
+productName: Ttsu Grammar Reader
+copyright: Copyright © 2026 Ttsu Grammar Reader
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+  - "!node_modules/kuromoji/dict/**/*"
+  - "!node_modules/@capacitor/**/*"
+extraResources:
+  - from: resources/dictionaries
+    to: dictionaries
+    filter:
+      - "bees-ultimate-grammar-dictionary-en.zip"
+      - "vocab-bundle.json.gz"
+  - from: resources/live2d
+    to: live2d
+    filter:
+      - "**/*"
+  - from: resources/samples
+    to: samples
+    filter:
+      - "**/*.epub"
+  - from: node_modules/kuromoji/dict
+    to: kuromoji-dict
+win:
+  target:
+    - target: portable
+      arch:
+        - x64
+    - target: dir
+      arch:
+        - x64
+  signAndEditExecutable: false
+portable:
+  artifactName: "Ttsu-Grammar-Reader-Portable-${version}.exe"
+asar: true

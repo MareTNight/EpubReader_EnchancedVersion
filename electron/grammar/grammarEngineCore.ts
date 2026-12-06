@@ -1,0 +1,453 @@
+import {
+  COLLOQUIAL_RULES,
+  generateNormalizedForms,
+  hasValidPredicateBefore,
+  hasValidTePrecedingContext,
+  type KuromojiToken,
+} from './deinflector';
+import type { LoadedDictionary } from './yomitanCore';
+import type {
+  AnalyzePageSentenceInput,
+  GrammarEntryDetail,
+  GrammarMatchOccurrence,
+  GrammarPointResult,
+  JlptLevel,
+  PageAnalysisResult,
+  PatternBinding,
+} from './types';
+
+export interface TokenizerLike {
+  tokenize(text: string): KuromojiToken[];
+}
+
+interface CandidateSpan {
+  entryKey: string;
+  matchedText: string;
+  startOffset: number;
+  endOffset: number;
+  tokenStart: number;
+  tokenEnd: number;
+  priority: number;
+  isBasicParticle: boolean;
+  normalizedFrom?: string;
+}
+
+const GRAMMAR_FRIENDLY_POS = new Set(['助詞', '助動詞', '接続詞', '副詞', '連体詞', '感動詞']);
+
+function passesPosSanity(tokens: KuromojiToken[], binding: PatternBinding): boolean {
+  const first = tokens[0];
+  if (!first) return false;
+
+  if (tokens.length >= 2) {
+    const allProperOrNum = tokens.every(
+      (t) => t.pos === '名詞' && (t.pos_detail_1 === '固有名詞' || t.pos_detail_1 === '数')
+    );
+    if (allProperOrNum) return false;
+
+    if (
+      tokens.length === 2 &&
+      tokens[0].pos === '動詞' &&
+      tokens[0].pos_detail_1 === '自立' &&
+      (tokens[1].surface_form === 'た' ||
+        tokens[1].surface_form === 'だ' ||
+        tokens[1].surface_form === 'て' ||
+        tokens[1].surface_form === 'で' ||
+        tokens[1].basic_form === 'ます') &&
+      binding.pattern === tokens[0].basic_form
+    ) {
+      return false;
+    }
+
+    if (binding.pattern.length <= 2 && binding.isKanaOnly) {
+      const hasGrammarPos = tokens.some(
+        (t) =>
+          GRAMMAR_FRIENDLY_POS.has(t.pos) ||
+          (t.pos === '名詞' && (t.pos_detail_1 === '非自立' || t.pos_detail_1 === '接尾')) ||
+          (t.pos === '動詞' && t.pos_detail_1 === '非自立')
+      );
+      if (!hasGrammarPos) return false;
+    }
+    return true;
+  }
+
+  if (binding.isBasicParticle) {
+    return first.pos === '助詞' || first.pos === '助動詞';
+  }
+
+  if (first.pos === '記号' || first.pos === 'フィラー') return false;
+  if (first.pos === '名詞') {
+    if (
+      first.pos_detail_1 === '非自立' ||
+      first.pos_detail_1 === '副詞可能' ||
+      first.pos_detail_1 === '接続詞的'
+    ) {
+      return binding.pattern.length >= 2;
+    }
+    return false;
+  }
+
+  if (first.pos === '動詞') {
+    if (first.pos_detail_1 === '非自立' || first.pos_detail_1 === '接尾') {
+      return binding.pattern.length >= 2;
+    }
+    return false;
+  }
+
+  if (first.pos === '形容詞') {
+    return first.pos_detail_1 === '非自立' || first.pos_detail_1 === '接尾';
+  }
+
+  if (GRAMMAR_FRIENDLY_POS.has(first.pos)) {
+    return true;
+  }
+
+  return false;
+}
+
+export class CoreGrammarEngine {
+  protected tokenizer: TokenizerLike | null = null;
+  protected dict: LoadedDictionary | null = null;
+
+  setTokenizer(tokenizer: TokenizerLike): void {
+    this.tokenizer = tokenizer;
+  }
+
+  setDictionary(dict: LoadedDictionary): void {
+    this.dict = dict;
+  }
+
+  getDictionary(): LoadedDictionary | null {
+    return this.dict;
+  }
+
+  getTokenizer(): TokenizerLike | null {
+    return this.tokenizer;
+  }
+
+  findGrammarAtStart(textSlice: string): {
+    key: string;
+    headword: string;
+    jlpt: JlptLevel;
+    shortMeaning: string;
+  } | null {
+    if (!this.tokenizer || !this.dict || !textSlice.trim()) return null;
+    const matches = this.analyzeSentence(textSlice.slice(0, 24));
+    const hit = matches.find((m) => m.startOffset === 0 && !m.isBasicParticle);
+    if (!hit) return null;
+    const entry = this.dict.entries.get(hit.entryKey);
+    if (!entry) return null;
+    const canonical =
+      entry.crossrefTarget && !entry.sources.length && this.dict.entries.has(entry.crossrefTarget)
+        ? this.dict.entries.get(entry.crossrefTarget)!
+        : entry;
+    return {
+      key: canonical.key,
+      headword: canonical.headword,
+      jlpt: canonical.jlpt,
+      shortMeaning: canonical.shortMeaning,
+    };
+  }
+
+  async getEntryDetail(key: string): Promise<GrammarEntryDetail | null> {
+    if (!this.dict) return null;
+    return this.dict.getEntryDetail(key);
+  }
+
+  searchDictionary(
+    query: string,
+    limit = 30
+  ): Array<{
+    key: string;
+    headword: string;
+    reading: string;
+    jlpt: JlptLevel;
+    shortMeaning: string;
+    sources: string[];
+  }> {
+    if (!this.dict) return [];
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+
+    const exact: Array<{
+      score: number;
+      item: ReturnType<CoreGrammarEngine['searchDictionary']>[number];
+    }> = [];
+    for (const entry of this.dict.entries.values()) {
+      const hw = entry.headword.toLowerCase();
+      const rd = entry.reading.toLowerCase();
+      const mn = entry.shortMeaning.toLowerCase();
+      let score = 0;
+      if (hw === q || rd === q) score = 100;
+      else if (hw.startsWith(q) || rd.startsWith(q)) score = 70;
+      else if (hw.includes(q) || rd.includes(q)) score = 50;
+      else if (mn.includes(q)) score = 30;
+      if (score > 0) {
+        if (!entry.crossrefTarget) score += 10;
+        if (entry.jlpt !== 'other') score += 5;
+        exact.push({
+          score,
+          item: {
+            key: entry.key,
+            headword: entry.headword,
+            reading: entry.reading,
+            jlpt: entry.jlpt,
+            shortMeaning: entry.shortMeaning,
+            sources: entry.sources,
+          },
+        });
+      }
+    }
+
+    exact.sort((a, b) => b.score - a.score || a.item.headword.length - b.item.headword.length);
+    return exact.slice(0, limit).map((e) => e.item);
+  }
+
+  analyzePage(sentences: AnalyzePageSentenceInput[]): PageAnalysisResult {
+    const startTime = performance.now();
+    const jlptCounts: Record<JlptLevel, number> = {
+      N1: 0,
+      N2: 0,
+      N3: 0,
+      N4: 0,
+      N5: 0,
+      other: 0,
+    };
+
+    if (!this.tokenizer || !this.dict) {
+      return {
+        totalMatches: 0,
+        uniqueGrammarCount: 0,
+        basicParticleCount: 0,
+        jlptCounts,
+        grammarPoints: [],
+        basicParticles: [],
+        elapsedMs: 0,
+      };
+    }
+
+    const groupedGrammar = new Map<string, GrammarPointResult>();
+    const groupedBasic = new Map<string, GrammarPointResult>();
+    let totalMatches = 0;
+    let occurrenceSeq = 0;
+
+    for (const sent of sentences) {
+      if (!sent.text || !sent.text.trim()) continue;
+      const matches = this.analyzeSentence(sent.text);
+
+      for (const m of matches) {
+        const entry = this.dict.entries.get(m.entryKey);
+        if (!entry) continue;
+
+        const canonicalEntry =
+          entry.crossrefTarget && !entry.sources.length && this.dict.entries.has(entry.crossrefTarget)
+            ? this.dict.entries.get(entry.crossrefTarget)!
+            : entry;
+
+        const occ: GrammarMatchOccurrence = {
+          id: `occ-${++occurrenceSeq}`,
+          sentenceIndex: sent.index,
+          sentenceText: sent.text,
+          matchedText: m.matchedText,
+          startOffset: m.startOffset,
+          endOffset: m.endOffset,
+          pageStart: sent.pageStart + m.startOffset,
+          pageEnd: sent.pageStart + m.endOffset,
+          normalizedFrom: m.normalizedFrom,
+        };
+
+        const targetMap = m.isBasicParticle ? groupedBasic : groupedGrammar;
+        const existing = targetMap.get(canonicalEntry.key);
+        if (existing) {
+          existing.occurrences.push(occ);
+        } else {
+          targetMap.set(canonicalEntry.key, {
+            key: canonicalEntry.key,
+            headword: canonicalEntry.headword,
+            reading: canonicalEntry.reading,
+            jlpt: canonicalEntry.jlpt,
+            sources: canonicalEntry.sources,
+            shortMeaning: canonicalEntry.shortMeaning,
+            isBasicParticle: m.isBasicParticle,
+            occurrences: [occ],
+          });
+        }
+
+        if (!m.isBasicParticle) {
+          totalMatches++;
+        }
+      }
+    }
+
+    const grammarPoints = Array.from(groupedGrammar.values());
+    const basicParticles = Array.from(groupedBasic.values());
+
+    for (const gp of grammarPoints) {
+      jlptCounts[gp.jlpt] = (jlptCounts[gp.jlpt] || 0) + 1;
+    }
+
+    const elapsedMs = Math.round(performance.now() - startTime);
+
+    return {
+      totalMatches,
+      uniqueGrammarCount: grammarPoints.length,
+      basicParticleCount: basicParticles.length,
+      jlptCounts,
+      grammarPoints,
+      basicParticles,
+      elapsedMs,
+    };
+  }
+
+  private analyzeSentence(sentence: string): CandidateSpan[] {
+    if (!this.tokenizer || !this.dict) return [];
+
+    const tokens = this.tokenizer.tokenize(sentence);
+    if (tokens.length === 0) return [];
+
+    const tokenStarts: number[] = [];
+    const tokenEnds: number[] = [];
+    let cursor = 0;
+    for (let i = 0; i < tokens.length; i++) {
+      const idx = sentence.indexOf(tokens[i].surface_form, cursor);
+      const start = idx >= 0 ? idx : cursor;
+      const end = start + tokens[i].surface_form.length;
+      tokenStarts.push(start);
+      tokenEnds.push(end);
+      cursor = end;
+    }
+
+    const candidates: CandidateSpan[] = [];
+    const MAX_WINDOW_TOKENS = 9;
+    const maxLen = Math.min(this.dict.maxPatternLength + 4, 24);
+
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i].pos === '記号') continue;
+
+      let charLen = 0;
+      const maxJ = Math.min(tokens.length, i + MAX_WINDOW_TOKENS);
+
+      for (let j = i; j < maxJ; j++) {
+        if (tokens[j].pos === '記号') break;
+        charLen += tokens[j].surface_form.length;
+        if (charLen > maxLen) break;
+
+        const slice = tokens.slice(i, j + 1);
+        const forms = generateNormalizedForms(slice);
+        const surfaceStr = forms[0];
+
+        let bestBinding: PatternBinding | null = null;
+        let matchedForm = surfaceStr;
+
+        for (const form of forms) {
+          const bindings = this.dict.patternMap.get(form);
+          if (!bindings || bindings.length === 0) continue;
+
+          for (const b of bindings) {
+            if (b.requiresTeContext && !hasValidTePrecedingContext(tokens, i)) {
+              continue;
+            }
+            if (!passesPosSanity(slice, b)) {
+              continue;
+            }
+            bestBinding = b;
+            matchedForm = form;
+            break;
+          }
+          if (bestBinding !== null) break;
+        }
+
+        if (bestBinding !== null) {
+          const picked: PatternBinding = bestBinding;
+          candidates.push({
+            entryKey: picked.entryKey,
+            matchedText: sentence.slice(tokenStarts[i], tokenEnds[j]),
+            startOffset: tokenStarts[i],
+            endOffset: tokenEnds[j],
+            tokenStart: i,
+            tokenEnd: j,
+            priority: picked.priority,
+            isBasicParticle: picked.isBasicParticle,
+            normalizedFrom: matchedForm !== surfaceStr ? matchedForm : undefined,
+          });
+        }
+      }
+
+      const rest = sentence.slice(tokenStarts[i]);
+      for (const rule of COLLOQUIAL_RULES) {
+        if (rule.requiresPredicateBefore && !hasValidPredicateBefore(tokens, i)) {
+          continue;
+        }
+        const m = rest.match(rule.regex);
+        if (!m) continue;
+
+        const matchStart = tokenStarts[i];
+        const matchEnd = matchStart + m[0].length;
+        let targetBinding: PatternBinding | null = null;
+        for (const target of rule.canonicalTargets) {
+          const list = this.dict.patternMap.get(target);
+          if (list && list.length > 0) {
+            targetBinding = list[0];
+            break;
+          }
+        }
+        if (targetBinding) {
+          candidates.push({
+            entryKey: targetBinding.entryKey,
+            matchedText: m[0],
+            startOffset: matchStart,
+            endOffset: matchEnd,
+            tokenStart: i,
+            tokenEnd: i,
+            priority: targetBinding.priority + 12,
+            isBasicParticle: false,
+            normalizedFrom: rule.label,
+          });
+        }
+      }
+    }
+
+    const primaryCandidates = candidates.filter((c) => !c.isBasicParticle);
+    const basicCandidates = candidates.filter((c) => c.isBasicParticle);
+
+    primaryCandidates.sort((a, b) => {
+      const lenDiff = b.endOffset - b.startOffset - (a.endOffset - a.startOffset);
+      if (lenDiff !== 0) return lenDiff;
+      if (b.priority !== a.priority) return b.priority - a.priority;
+      return a.startOffset - b.startOffset;
+    });
+
+    const occupied = new Uint8Array(sentence.length);
+    const selected: CandidateSpan[] = [];
+
+    const isFree = (start: number, end: number) => {
+      for (let k = start; k < end; k++) {
+        if (occupied[k]) return false;
+      }
+      return true;
+    };
+
+    const markUsed = (start: number, end: number) => {
+      for (let k = start; k < end; k++) {
+        occupied[k] = 1;
+      }
+    };
+
+    for (const c of primaryCandidates) {
+      if (isFree(c.startOffset, c.endOffset)) {
+        markUsed(c.startOffset, c.endOffset);
+        selected.push(c);
+      }
+    }
+
+    basicCandidates.sort((a, b) => a.startOffset - b.startOffset || b.priority - a.priority);
+    for (const c of basicCandidates) {
+      if (isFree(c.startOffset, c.endOffset)) {
+        markUsed(c.startOffset, c.endOffset);
+        selected.push(c);
+      }
+    }
+
+    selected.sort((a, b) => a.startOffset - b.startOffset);
+    return selected;
+  }
+}

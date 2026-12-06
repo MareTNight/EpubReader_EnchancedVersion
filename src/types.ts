@@ -1,0 +1,471 @@
+export type JlptLevel = 'N1' | 'N2' | 'N3' | 'N4' | 'N5' | 'other';
+export type StudyStatus = 'none' | 'learning' | 'saved' | 'known';
+export type ThemeMode = 'light' | 'dark' | 'sepia';
+export type WritingMode = 'vertical' | 'horizontal';
+export type UiLanguage = 'vi' | 'en';
+export type TranslationProvider = 'google' | 'deepl' | 'openai';
+export type TranslationTargetLang = 'vi' | 'en' | 'both';
+export type VoicePreset =
+  | 'anime-female'
+  | 'natural-female'
+  | 'jp101-first'
+  | 'voicevox'
+  | 'natural-male';
+export type CustomBgType =
+  | 'none'
+  | 'image'
+  | 'video'
+  | 'ambient-sakura'
+  | 'ambient-rain'
+  | 'ambient-stars';
+export type L2dMode = 'hibiki-l2d' | 'builtin-sakura' | 'custom-l2d-zip' | 'custom-media' | 'custom-html';
+export type CompanionMood = 'idle' | 'happy' | 'encourage' | 'speaking' | 'reading';
+
+export interface BookMeta {
+  id: string;
+  title: string;
+  author: string;
+  coverDataUrl: string | null;
+  fileName: string;
+  addedAt: number;
+  lastReadAt: number;
+  chapterIndex: number;
+  pageInChapter: number;
+  totalChapters: number;
+  progressPercent: number;
+}
+
+export interface AppSettings {
+  language: UiLanguage;
+  theme: ThemeMode;
+  writingMode: WritingMode;
+  fontSize: number;
+  lineHeight: number;
+  fontFamily: string;
+  showFurigana: boolean;
+  showHighlights: boolean;
+  hideKnown: boolean;
+  hideKnownVocab: boolean;
+  showBasicParticles: boolean;
+  shiftHoverLookup: boolean;
+  sidebarWidth: number;
+  sidebarOpen: boolean;
+  groupMode: 'grouped' | 'order';
+  translationProvider: TranslationProvider;
+  translationTargetLang: TranslationTargetLang;
+  translationApiKey?: string;
+  translationEndpoint?: string;
+  translationModel?: string;
+  voicePreset: VoicePreset;
+  voiceSpeed: number;
+  voicePitchShift: number;
+  voicevoxUrl: string;
+  voicevoxSpeaker: number;
+  autoPlaySrsAudio: boolean;
+  customBgType: CustomBgType;
+  customBgUrl: string;
+  customBgOpacity: number;
+  customBgBlur: number;
+  l2dEnabled: boolean;
+  l2dMode: L2dMode;
+  l2dCustomUrl: string;
+  l2dScale: number;
+  activeDeckId: string;
+}
+
+export interface DictionaryInfo {
+  title: string;
+  revision: string;
+  description: string;
+  author: string;
+  entryCount: number;
+  patternCount: number;
+  sourceFile: string;
+  isCustom: boolean;
+  loaded: boolean;
+  stylesCss: string;
+}
+
+export interface VocabDictionaryInfo {
+  loaded: boolean;
+  title: string;
+  jmdictVersion: string;
+  entryCount: number;
+  jlptEntryCount: number;
+  exampleWordCount: number;
+  kanjiCount: number;
+  sources: string[];
+}
+
+export interface GrammarMatchOccurrence {
+  id: string;
+  sentenceIndex: number;
+  sentenceText: string;
+  matchedText: string;
+  startOffset: number;
+  endOffset: number;
+  pageStart: number;
+  pageEnd: number;
+  normalizedFrom?: string;
+}
+
+export interface GrammarPointResult {
+  key: string;
+  headword: string;
+  reading: string;
+  jlpt: JlptLevel;
+  sources: string[];
+  shortMeaning: string;
+  isBasicParticle: boolean;
+  occurrences: GrammarMatchOccurrence[];
+}
+
+export interface PageAnalysisResult {
+  totalMatches: number;
+  uniqueGrammarCount: number;
+  basicParticleCount: number;
+  jlptCounts: Record<JlptLevel, number>;
+  grammarPoints: GrammarPointResult[];
+  basicParticles: GrammarPointResult[];
+  elapsedMs: number;
+}
+
+export interface VocabExampleSentence {
+  jp: string;
+  en: string;
+  highlightTerm: string;
+  source: 'tatoeba' | 'book';
+}
+
+export interface KanjiDetail {
+  char: string;
+  on: string;
+  kun: string;
+  meanings: string[];
+  jlpt: string;
+  strokes: number;
+}
+
+export interface VocabSense {
+  pos: string[];
+  glosses: string[];
+}
+
+export interface VocabOccurrence {
+  sentenceIndex: number;
+  sentenceText: string;
+  surface: string;
+  startOffset: number;
+  endOffset: number;
+}
+
+export interface VocabEntryResult {
+  id: string;
+  headword: string;
+  reading: string;
+  jlpt: JlptLevel;
+  common: boolean;
+  pitch: number[];
+  senses: VocabSense[];
+  examples: VocabExampleSentence[];
+  kanjiBreakdown: KanjiDetail[];
+  occurrences: VocabOccurrence[];
+}
+
+export interface PageVocabAnalysisResult {
+  totalUniqueVocab: number;
+  totalVocabHits: number;
+  jlptCounts: Record<JlptLevel, number>;
+  vocabItems: VocabEntryResult[];
+  elapsedMs: number;
+}
+
+export interface HoverLookupMatch {
+  id: string;
+  headword: string;
+  reading: string;
+  matchedSurface: string;
+  matchLength: number;
+  jlpt: JlptLevel;
+  common: boolean;
+  pitch: number[];
+  senses: VocabSense[];
+  examples: VocabExampleSentence[];
+  kanjiBreakdown: KanjiDetail[];
+  deinflectedFrom?: string;
+}
+
+export interface HoverLookupResult {
+  queryText: string;
+  matchLength: number;
+  matches: HoverLookupMatch[];
+  grammarHint?: {
+    key: string;
+    headword: string;
+    jlpt: JlptLevel;
+    shortMeaning: string;
+  };
+}
+
+export interface TranslatedParagraphResult {
+  sourceText: string;
+  translatedText: string;
+  translatedVi?: string;
+  translatedEn?: string;
+  targetLang: TranslationTargetLang;
+  provider: TranslationProvider;
+  cached: boolean;
+}
+
+export interface GrammarEntryDetail {
+  key: string;
+  headword: string;
+  reading: string;
+  jlpt: JlptLevel;
+  tags: string[];
+  sources: string[];
+  definitions: Array<{
+    expression: string;
+    reading: string;
+    tags: string[];
+    glossary: unknown[];
+  }>;
+  stylesCss: string;
+}
+
+export interface AnalyzePageSentenceInput {
+  index: number;
+  text: string;
+  pageStart: number;
+}
+
+// SRS FSRS-5 Types
+export type SrsCardKind = 'vocab' | 'grammar';
+export type SrsCardMode = 'sentence' | 'cloze' | 'word';
+export type SrsRating = 1 | 2 | 3 | 4;
+
+export interface FsrsParams {
+  desiredRetention: number;
+  maximumInterval: number;
+  learningStepsMin: number[];
+  relearningStepsMin: number[];
+  leechThreshold: number;
+  enableFuzz: boolean;
+}
+
+export interface FsrsCardSchedule {
+  state: 'new' | 'learning' | 'review' | 'relearning';
+  due: number;
+  stability: number;
+  difficulty: number;
+  elapsedDays: number;
+  scheduledDays: number;
+  reps: number;
+  lapses: number;
+  stepIndex: number;
+  lastReview: number | null;
+  suspended: boolean;
+  buriedUntil: number | null;
+  isLeech: boolean;
+}
+
+export interface SrsDeckSummary {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: number;
+  params: FsrsParams;
+  dailyNewLimit: number;
+  dailyReviewLimit: number;
+  totalCards: number;
+  newCount: number;
+  learningCount: number;
+  dueReviewCount: number;
+  matureCount: number;
+  leechCount: number;
+  avgRetrievability: number;
+}
+
+export interface SrsCard {
+  id: string;
+  deckId: string;
+  kind: SrsCardKind;
+  mode: SrsCardMode;
+  sourceKey: string;
+  expression: string;
+  reading: string;
+  jlpt: JlptLevel;
+  pitch: number[];
+  meaning: string;
+  sentenceJp: string;
+  sentenceEn: string;
+  sentenceVi?: string;
+  extraExamples: Array<{ jp: string; en: string }>;
+  bookTitle?: string;
+  notes?: string;
+  tags: string[];
+  createdAt: number;
+  schedule: FsrsCardSchedule;
+}
+
+export interface DueQueueItem {
+  card: SrsCard;
+  previews: Record<SrsRating, string>;
+  retrievability: number;
+}
+
+export interface RetentionAnalytics {
+  totalCards: number;
+  newCards: number;
+  learningCards: number;
+  youngCards: number;
+  matureCards: number;
+  leechCards: number;
+  suspendedCards: number;
+  dueNow: number;
+  reviewedToday: number;
+  trueRetention7d: number;
+  trueRetention30d: number;
+  trueRetentionAll: number;
+  avgRetrievability: number;
+  streakDays: number;
+  jlptMastery: Record<JlptLevel, { total: number; mature: number; learning: number }>;
+  heatmap60d: Array<{ date: string; count: number }>;
+  forecast14d: Array<{ dayOffset: number; label: string; count: number }>;
+}
+
+export interface DesktopApi {
+  getLibrary: () => Promise<BookMeta[]>;
+  addBookFromPath: (filePath: string) => Promise<BookMeta>;
+  addBookFromBuffer: (fileName: string, buffer: ArrayBuffer) => Promise<BookMeta>;
+  openEpubDialog: () => Promise<BookMeta[]>;
+  importSampleBook: () => Promise<BookMeta | null>;
+  deleteBook: (bookId: string) => Promise<void>;
+  readBookBuffer: (bookId: string) => Promise<ArrayBuffer>;
+  updateBookProgress: (
+    bookId: string,
+    progress: {
+      chapterIndex: number;
+      pageInChapter: number;
+      totalChapters: number;
+      progressPercent: number;
+      title?: string;
+      author?: string;
+      coverDataUrl?: string | null;
+    }
+  ) => Promise<BookMeta | null>;
+  getSettings: () => Promise<AppSettings>;
+  saveSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+  getStudyStatuses: () => Promise<Record<string, StudyStatus>>;
+  setStudyStatus: (grammarKey: string, status: StudyStatus) => Promise<Record<string, StudyStatus>>;
+  getVocabStatuses: () => Promise<Record<string, StudyStatus>>;
+  setVocabStatus: (vocabId: string, status: StudyStatus) => Promise<Record<string, StudyStatus>>;
+  getDictionaryInfo: () => Promise<DictionaryInfo>;
+  getVocabDictionaryInfo: () => Promise<VocabDictionaryInfo>;
+  importDictionaryDialog: () => Promise<DictionaryInfo | null>;
+  resetBundledDictionary: () => Promise<DictionaryInfo>;
+  analyzePage: (sentences: AnalyzePageSentenceInput[]) => Promise<PageAnalysisResult>;
+  analyzePageVocab: (sentences: AnalyzePageSentenceInput[]) => Promise<PageVocabAnalysisResult>;
+  hoverLookup: (textSlice: string, contextSentence?: string) => Promise<HoverLookupResult>;
+  searchVocab: (query: string, limit?: number) => Promise<VocabEntryResult[]>;
+  getGrammarDetail: (grammarKey: string) => Promise<GrammarEntryDetail | null>;
+  searchDictionary: (query: string, limit?: number) => Promise<
+    Array<{
+      key: string;
+      headword: string;
+      reading: string;
+      jlpt: JlptLevel;
+      shortMeaning: string;
+      sources: string[];
+    }>
+  >;
+  translateParagraph: (
+    text: string,
+    targetLang?: TranslationTargetLang
+  ) => Promise<TranslatedParagraphResult>;
+  translateMany: (
+    paragraphs: string[],
+    targetLang?: TranslationTargetLang
+  ) => Promise<TranslatedParagraphResult[]>;
+
+  speakJapanese: (req: {
+    text: string;
+    reading?: string;
+    isSingleWord?: boolean;
+  }) => Promise<{ dataUrl: string; provider: string; cached: boolean }>;
+  checkVoicevox: (url?: string) => Promise<{
+    available: boolean;
+    speakers: Array<{ id: number; name: string }>;
+  }>;
+
+  pickBackgroundDialog: () => Promise<{ url: string; type: 'image' | 'video' } | null>;
+  pickL2dZipDialog: () => Promise<{ url: string; name: string } | null>;
+  pickL2dMediaDialog: () => Promise<{ url: string } | null>;
+  pickL2dHtmlFolderDialog: () => Promise<{ url: string } | null>;
+
+  srsGetDecks: () => Promise<SrsDeckSummary[]>;
+  srsCreateDeck: (input: {
+    name: string;
+    description?: string;
+    desiredRetention?: number;
+    dailyNewLimit?: number;
+    dailyReviewLimit?: number;
+  }) => Promise<SrsDeckSummary>;
+  srsUpdateDeck: (
+    deckId: string,
+    patch: Record<string, unknown>
+  ) => Promise<SrsDeckSummary | null>;
+  srsDeleteDeck: (deckId: string) => Promise<void>;
+  srsAddCard: (input: {
+    deckId?: string;
+    kind: SrsCardKind;
+    mode?: SrsCardMode;
+    sourceKey: string;
+    expression: string;
+    reading?: string;
+    jlpt?: JlptLevel;
+    pitch?: number[];
+    meaning: string;
+    sentenceJp?: string;
+    sentenceEn?: string;
+    sentenceVi?: string;
+    extraExamples?: Array<{ jp: string; en: string }>;
+    bookTitle?: string;
+    notes?: string;
+    tags?: string[];
+  }) => Promise<{ card: SrsCard; alreadyExisted: boolean }>;
+  srsGetCards: (deckId?: string) => Promise<SrsCard[]>;
+  srsGetMinedKeys: () => Promise<string[]>;
+  srsUpdateCard: (cardId: string, patch: Record<string, unknown>) => Promise<SrsCard | null>;
+  srsDeleteCard: (cardId: string) => Promise<void>;
+  srsDeleteCards: (cardIds: string[]) => Promise<number>;
+  srsMoveCards: (cardIds: string[], targetDeckId: string) => Promise<number>;
+  srsSetSuspendedBulk: (cardIds: string[], suspended: boolean) => Promise<number>;
+  srsGetDueQueue: (deckId?: string, cramMode?: boolean) => Promise<DueQueueItem[]>;
+  srsSubmitReview: (
+    cardId: string,
+    rating: SrsRating,
+    durationMs?: number
+  ) => Promise<{ card: SrsCard; intervalLabel: string } | null>;
+  srsGetAnalytics: (deckId?: string) => Promise<RetentionAnalytics>;
+  srsExportAnkiDialog: (deckId?: string) => Promise<string | null>;
+
+  // Cross-Device JSON Sync Backup / Restore
+  exportBackupJson: () => Promise<string>;
+  exportBackupDialog: () => Promise<string | null>;
+  importBackupJson: (rawJson: string) => Promise<{
+    addedDecks: number;
+    addedCards: number;
+    updatedCards: number;
+    addedLogs: number;
+    mergedGrammar: number;
+    mergedVocab: number;
+    updatedBooks: number;
+  }>;
+}
+
+declare global {
+  interface Window {
+    desktopApi: DesktopApi;
+  }
+}

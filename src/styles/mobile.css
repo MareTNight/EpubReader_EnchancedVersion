@@ -1,0 +1,670 @@
+/* ============================================================================
+   1. STOP AUDIO BUTTON & FLOATING MINI AUDIO CONTROL BAR (Windows + Android)
+   ============================================================================ */
+
+.audio-pill-btn.audio-playing-active,
+.btn.audio-playing-active,
+.icon-btn.audio-playing-active {
+  background: rgba(220, 38, 38, 0.16) !important;
+  border-color: rgba(220, 38, 38, 0.55) !important;
+  color: #dc2626 !important;
+  animation: audioStopPulse 1.3s ease-in-out infinite;
+}
+
+.audio-pill-btn.audio-loading-active,
+.btn.audio-loading-active {
+  opacity: 0.88;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+@keyframes audioStopPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(220, 38, 38, 0);
+  }
+}
+
+.audio-control-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(440px, calc(100vw - 24px));
+  padding: 8px 12px 8px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+  animation: audioBarSlideUp 0.18s ease-out;
+}
+
+@keyframes audioBarSlideUp {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 14px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.audio-bar-indicator {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.audio-eq-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 16px;
+}
+
+.audio-eq-bars span {
+  display: block;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: eqBounce 0.7s ease-in-out infinite alternate;
+}
+
+.audio-eq-bars span:nth-child(1) {
+  height: 7px;
+  animation-delay: 0s;
+}
+.audio-eq-bars span:nth-child(2) {
+  height: 15px;
+  animation-delay: 0.18s;
+}
+.audio-eq-bars span:nth-child(3) {
+  height: 10px;
+  animation-delay: 0.36s;
+}
+
+@keyframes eqBounce {
+  from {
+    transform: scaleY(0.35);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+.audio-bar-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.audio-bar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+.audio-bar-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audio-bar-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: none;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(220, 38, 38, 0.35);
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.audio-bar-stop-btn:hover {
+  background: #b91c1c;
+}
+
+.audio-bar-stop-btn:active {
+  transform: scale(0.95);
+}
+
+/* ============================================================================
+   2. FUSHI-INSPIRED MATERIAL 3 EXPRESSIVE BOTTOM SHEET
+   ============================================================================ */
+
+.m3-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 860;
+  background: rgba(15, 23, 42, 0.42);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  animation: m3FadeIn 0.18s ease-out;
+}
+
+@keyframes m3FadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.m3-bottom-sheet {
+  width: 100%;
+  background: var(--surface);
+  color: var(--text);
+  border-top-left-radius: 26px;
+  border-top-right-radius: 26px;
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -10px 36px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  transition: height 0.24s cubic-bezier(0.2, 0.85, 0.32, 1), transform 0.22s ease;
+  animation: m3SheetSlideUp 0.22s cubic-bezier(0.2, 0.85, 0.32, 1);
+}
+
+.m3-bottom-sheet.detent-peek {
+  height: 54vh;
+  max-height: 54vh;
+}
+
+.m3-bottom-sheet.detent-expanded {
+  height: 88vh;
+  max-height: 88vh;
+}
+
+@keyframes m3SheetSlideUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+.m3-sheet-drag-zone {
+  flex-shrink: 0;
+  padding: 10px 14px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-alt);
+  touch-action: none;
+  user-select: none;
+}
+
+.m3-sheet-handle {
+  width: 42px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 45%, transparent);
+  margin: 0 auto 8px;
+}
+
+.m3-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.m3-sheet-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.m3-sheet-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.m3-sheet-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  -webkit-overflow-scrolling: touch;
+}
+
+.m3-sheet-tabs-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.m3-sheet-tabs-inline::-webkit-scrollbar {
+  display: none;
+}
+
+.m3-sheet-tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.m3-sheet-tab-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.m3-analysis-sheet-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.m3-analysis-sheet-body .grammar-sidebar,
+.m3-analysis-sheet-body .sidebar-tab-body {
+  width: 100%;
+  height: 100%;
+  border-left: none;
+}
+
+.hover-vocab-sheet {
+  position: static !important;
+  width: 100% !important;
+  max-height: none !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+
+.hover-vocab-sheet .popup-scroll {
+  max-height: none !important;
+  padding: 12px 14px 24px;
+}
+
+.sheet-context-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  background: color-mix(in srgb, var(--accent-soft) 50%, var(--surface));
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.sheet-context-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+}
+
+/* ============================================================================
+   3. MATERIAL 3 BOTTOM NAVIGATION BAR (Mobile Library & SRS)
+   ============================================================================ */
+
+.m3-bottom-nav {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 750;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  padding: 6px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+  background: color-mix(in srgb, var(--surface) 95%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.08);
+}
+
+.m3-nav-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.m3-nav-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 58px;
+  height: 30px;
+  border-radius: 999px;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.m3-nav-item.active .m3-nav-pill {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.m3-nav-item.active .m3-nav-label {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.m3-nav-label {
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.m3-nav-badge {
+  position: absolute;
+  top: -2px;
+  right: 6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ============================================================================
+   4. CONTEXT-AWARE LIVE2D MOBILE AVATAR PILL (During EPUB Reading)
+   ============================================================================ */
+
+.l2d-mobile-pill-wrap {
+  position: fixed;
+  right: 14px;
+  bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  z-index: 640;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.l2d-mobile-avatar-pill {
+  width: 48px;
+  height: 48px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 2px solid var(--accent);
+  background: var(--surface);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  overflow: hidden;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.16s ease, box-shadow 0.2s ease;
+}
+
+.l2d-mobile-avatar-pill:active {
+  transform: scale(0.92);
+}
+
+.l2d-mobile-avatar-pill.speaking-ring {
+  border-color: #ec4899;
+  box-shadow: 0 0 0 4px rgba(236, 72, 153, 0.28), 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+
+.l2d-avatar-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  border-radius: 999px;
+}
+
+.l2d-pill-bubble {
+  position: static !important;
+  max-width: 210px;
+  font-size: 12px;
+  padding: 6px 10px;
+}
+
+/* ============================================================================
+   5. FLOATING ANALYSIS PILL & RESPONSIVE MOBILE LAYOUT (<= 900px / Capacitor)
+   ============================================================================ */
+
+.m3-analysis-fab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.app-root.has-mobile-nav .library-main,
+.app-root.has-mobile-nav .srs-main {
+  padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
+}
+
+.app-root.is-mobile-mode .library-header,
+.app-root.is-mobile-mode .reader-topbar,
+.app-root.is-mobile-mode .srs-topbar {
+  padding-top: max(8px, env(safe-area-inset-top, 0px));
+}
+
+@media (max-width: 900px) {
+  .library-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 14px;
+  }
+
+  .brand-subtitle {
+    display: none;
+  }
+
+  .library-header-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
+  .library-stats-bar {
+    padding: 8px 14px;
+    gap: 6px;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+
+  .library-stats-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .stat-pill {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .library-main {
+    padding: 14px;
+  }
+
+  .book-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 12px !important;
+  }
+
+  /* Full-Screen Fushi Mobile EPUB Reader */
+  .reader-topbar {
+    padding: 6px 8px;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .reader-topbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .reader-topbar .btn span {
+    display: none;
+  }
+
+  .topbar-book-title {
+    max-width: 115px;
+    font-size: 13px;
+  }
+
+  .reader-canvas-wrap {
+    padding: 4px 2px !important;
+  }
+
+  .edge-nav {
+    width: 28px !important;
+    opacity: 0.35;
+  }
+
+  .epub-viewport {
+    padding: 12px 10px !important;
+  }
+
+  .reader-footer {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    justify-content: space-between;
+  }
+
+  .footer-slider-wrap {
+    order: 3;
+    width: 100%;
+    max-width: none !important;
+  }
+
+  .toc-drawer {
+    position: fixed !important;
+    inset: 0;
+    width: 100% !important;
+    max-width: 340px;
+    z-index: 840;
+  }
+
+  /* Responsive SRS Deck View */
+  .srs-topbar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+
+  .srs-brand-title span {
+    font-size: 14px;
+  }
+
+  .srs-nav-tabs {
+    width: 100%;
+    overflow-x: auto;
+    justify-content: flex-start;
+    scrollbar-width: none;
+  }
+
+  .srs-main {
+    padding: 12px !important;
+  }
+
+  .srs-hero-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .srs-rating-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px !important;
+  }
+
+  .srs-browse-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .srs-browse-row {
+    flex-wrap: wrap;
+  }
+
+  /* Responsive Settings Modal */
+  .modal-card {
+    width: 100vw !important;
+    max-width: 100vw !important;
+    height: 100vh !important;
+    max-height: 100vh !important;
+    border-radius: 0 !important;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .modal-tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+
+  .modal-tabs button {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}

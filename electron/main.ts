@@ -1,0 +1,548 @@
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
+import JSZip from 'jszip';
+import { LibraryStore } from './storage/libraryStore';
+import { StudyStore, type StudyStatus } from './storage/studyStore';
+import { ParagraphTranslator, type TranslationTargetLang } from './translation/translator';
+import { JapaneseAudioEngine } from './audio/ttsEngine';
+import { SrsStore } from './srs/srsStore';
+import type { Rating } from './srs/fsrs';
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'ttsu-asset',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+    },
+  },
+]);
+
+let mainWindow: BrowserWindow | null = null;
+let libraryStore: LibraryStore;
+let studyStore: StudyStore;
+let translator: ParagraphTranslator;
+let audioEngine: JapaneseAudioEngine;
+let srsStore: SrsStore;
+let customUiDir: string;
+
+let grammarWorker: Worker | null = null;
+let nextReqId = 1;
+const pendingWorkerReqs = new Map<
+  number,
+  { resolve: (val: unknown) => void; reject: (err: Error) => void }
+>();
+
+function getBundledResourcePath(...segments: string[]): string {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, ...segments);
+  }
+  return path.join(__dirname, '..', 'resources', ...segments);
+}
+
+function getKuromojiDictPath(): string {
+  if (app.isPackaged) {
+    return path.join(process.resourcesPath, 'kuromoji-dict');
+  }
+  return path.join(__dirname, '..', 'node_modules', 'kuromoji', 'dict');
+}
+
+function getBundledDictionaryZipPath(): string {
+  return getBundledResourcePath('dictionaries', 'bees-ultimate-grammar-dictionary-en.zip');
+}
+
+function getBundledVocabBundlePath(): string {
+  return getBundledResourcePath('dictionaries', 'vocab-bundle.json.gz');
+}
+
+function getSampleEpubPath(): string {
+  return getBundledResourcePath('samples', 'sample-japanese-story.epub');
+}
+
+function callWorker(type: string, payload?: Record<string, unknown>): Promise<unknown> {
+  if (!grammarWorker) {
+    return Promise.reject(new Error('Grammar worker not started'));
+  }
+  const id = nextReqId++;
+  return new Promise((resolve, reject) => {
+    pendingWorkerReqs.set(id, { resolve, reject });
+    grammarWorker!.postMessage({ id, type, payload });
+  });
+}
+
+function startGrammarWorker(): void {
+  const workerPath = path.join(__dirname, 'grammar', 'worker.js');
+  grammarWorker = new Worker(workerPath);
+
+  grammarWorker.on('message', (msg: { id: number; ok: boolean; result?: unknown; error?: string }) => {
+    const req = pendingWorkerReqs.get(msg.id);
+    if (!req) return;
+    pendingWorkerReqs.delete(msg.id);
+    if (msg.ok) req.resolve(msg.result);
+    else req.reject(new Error(msg.error || 'Worker error'));
+  });
+
+  grammarWorker.on('error', (err) => {
+    console.error('[GrammarWorker] Error:', err);
+  });
+
+  const userData = app.getPath('userData');
+  const cacheDir = path.join(userData, 'dict-cache');
+  const settings = studyStore.getSettings();
+  const customPath = settings.customDictionaryPath;
+  const hasCustom = Boolean(customPath && fs.existsSync(customPath));
+  const zipPath = hasCustom ? customPath! : getBundledDictionaryZipPath();
+
+  callWorker('init', {
+    kuromojiDictPath: getKuromojiDictPath(),
+    zipPath,
+    vocabBundlePath: getBundledVocabBundlePath(),
+    cacheDir,
+    isCustom: hasCustom,
+  }).catch((err) => {
+    console.error('[GrammarWorker] Init failed:', err);
+  });
+}
+
+function copyDirRecursive(src: string, dest: string): void {
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+    if (entry.isDirectory()) copyDirRecursive(srcPath, destPath);
+    else fs.copyFileSync(srcPath, destPath);
+  }
+}
+
+function createWindow(): void {
+  mainWindow = new BrowserWindow({
+    width: 1480,
+    height: 920,
+    minWidth: 980,
+    minHeight: 620,
+    title: 'Ttsu Grammar Reader',
+    autoHideMenuBar: true,
+    backgroundColor: '#18181b',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  const isDev =
+    !app.isPackaged &&
+    Boolean(process.env.VITE_DEV_SERVER_URL || process.env.NODE_ENV === 'development');
+  if (isDev) {
+    mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL || 'http://localhost:5173');
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+function registerIpcHandlers(): void {
+  // Library handlers
+  ipcMain.handle('library:getAll', () => libraryStore.getAll());
+  ipcMain.handle('library:addFromPath', async (_e, filePath: string) =>
+    libraryStore.addFromPath(filePath)
+  );
+  ipcMain.handle('library:addFromBuffer', async (_e, fileName: string, arrayBuf: ArrayBuffer) =>
+    libraryStore.addFromBuffer(fileName, Buffer.from(arrayBuf))
+  );
+
+  ipcMain.handle('library:openDialog', async () => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const res = await dialog.showOpenDialog(win!, {
+      title: 'Select Japanese EPUB files',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'EPUB Ebooks', extensions: ['epub'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return [];
+    const added = [];
+    for (const fp of res.filePaths) {
+      added.push(await libraryStore.addFromPath(fp));
+    }
+    return added;
+  });
+
+  ipcMain.handle('library:importSample', async () => {
+    const samplePath = getSampleEpubPath();
+    if (!fs.existsSync(samplePath)) return null;
+    return libraryStore.addFromPath(samplePath);
+  });
+
+  ipcMain.handle('library:delete', (_e, bookId: string) => libraryStore.delete(bookId));
+  ipcMain.handle('library:readBuffer', (_e, bookId: string) => {
+    const buf = libraryStore.readBookBuffer(bookId);
+    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  });
+  ipcMain.handle('library:updateProgress', (_e, bookId: string, progress) =>
+    libraryStore.updateProgress(bookId, progress)
+  );
+
+  // Settings & Study Status
+  ipcMain.handle('settings:get', () => studyStore.getSettings());
+  ipcMain.handle('settings:save', (_e, patch) => studyStore.saveSettings(patch));
+  ipcMain.handle('study:getAll', () => studyStore.getStatuses());
+  ipcMain.handle('study:setStatus', (_e, grammarKey: string, status: StudyStatus) =>
+    studyStore.setStatus(grammarKey, status)
+  );
+  ipcMain.handle('vocabStudy:getAll', () => studyStore.getVocabStatuses());
+  ipcMain.handle('vocabStudy:setStatus', (_e, vocabId: string, status: StudyStatus) =>
+    studyStore.setVocabStatus(vocabId, status)
+  );
+
+  // Grammar & Vocab Dictionaries
+  ipcMain.handle('grammar:getInfo', () => callWorker('getInfo'));
+  ipcMain.handle('vocab:getInfo', () => callWorker('getVocabInfo'));
+
+  ipcMain.handle('grammar:importDialog', async () => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const res = await dialog.showOpenDialog(win!, {
+      title: 'Import Yomitan Grammar Dictionary (.zip)',
+      properties: ['openFile'],
+      filters: [{ name: 'Yomitan Dictionary ZIP', extensions: ['zip'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+
+    const srcPath = res.filePaths[0];
+    const userData = app.getPath('userData');
+    const customDir = path.join(userData, 'custom-dictionaries');
+    fs.mkdirSync(customDir, { recursive: true });
+    const destPath = path.join(customDir, path.basename(srcPath));
+    fs.copyFileSync(srcPath, destPath);
+
+    const cacheDir = path.join(userData, 'dict-cache');
+    const info = await callWorker('loadDict', {
+      zipPath: destPath,
+      cacheDir,
+      isCustom: true,
+    });
+    studyStore.saveSettings({ customDictionaryPath: destPath });
+    return info;
+  });
+
+  ipcMain.handle('grammar:resetBundled', async () => {
+    const userData = app.getPath('userData');
+    const cacheDir = path.join(userData, 'dict-cache');
+    const bundled = getBundledDictionaryZipPath();
+    const info = await callWorker('loadDict', {
+      zipPath: bundled,
+      cacheDir,
+      isCustom: false,
+    });
+    studyStore.saveSettings({ customDictionaryPath: '' });
+    return info;
+  });
+
+  ipcMain.handle('grammar:analyzePage', (_e, sentences) => callWorker('analyzePage', { sentences }));
+  ipcMain.handle('vocab:analyzePage', (_e, sentences) =>
+    callWorker('analyzePageVocab', { sentences })
+  );
+  ipcMain.handle('vocab:hoverLookup', (_e, textSlice: string, contextSentence?: string) =>
+    callWorker('hoverLookup', { textSlice, contextSentence })
+  );
+  ipcMain.handle('vocab:search', (_e, query: string, limit?: number) =>
+    callWorker('searchVocab', { query, limit })
+  );
+  ipcMain.handle('grammar:getDetail', (_e, key: string) => callWorker('getDetail', { key }));
+  ipcMain.handle('grammar:search', (_e, query: string, limit?: number) =>
+    callWorker('search', { query, limit })
+  );
+
+  // Vietnamese / English / Bilingual Paragraph Translation
+  const getTranslationConfig = (targetLangOverride?: TranslationTargetLang) => {
+    const s = studyStore.getSettings();
+    return {
+      provider: s.translationProvider || 'google',
+      targetLang: targetLangOverride || s.translationTargetLang || 'vi',
+      apiKey: s.translationApiKey,
+      customEndpoint: s.translationEndpoint,
+      customModel: s.translationModel,
+    };
+  };
+  ipcMain.handle('translate:paragraph', (_e, text: string, targetLang?: TranslationTargetLang) =>
+    translator.translateParagraph(text, getTranslationConfig(targetLang))
+  );
+  ipcMain.handle('translate:many', (_e, paragraphs: string[], targetLang?: TranslationTargetLang) =>
+    translator.translateMany(paragraphs, getTranslationConfig(targetLang))
+  );
+
+  // Japanese Pronunciation Audio
+  ipcMain.handle(
+    'audio:speak',
+    (_e, req: { text: string; reading?: string; isSingleWord?: boolean }) => {
+      const s = studyStore.getSettings();
+      return audioEngine.speak(req, {
+        preset: s.voicePreset || 'anime-female',
+        speed: s.voiceSpeed || 1.0,
+        pitchShift: s.voicePitchShift || 0,
+        voicevoxUrl: s.voicevoxUrl || 'http://127.0.0.1:50021',
+        voicevoxSpeaker: s.voicevoxSpeaker ?? 8,
+      });
+    }
+  );
+  ipcMain.handle('audio:checkVoicevox', (_e, url?: string) =>
+    audioEngine.checkVoicevoxAvailable(url || studyStore.getSettings().voicevoxUrl)
+  );
+
+  // Custom Background & Live2D Assets
+  ipcMain.handle('ui:pickBackground', async () => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const res = await dialog.showOpenDialog(win!, {
+      title: 'Choose Custom Background (Image or Video Wallpaper)',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Images & Videos', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm'] },
+      ],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    const src = res.filePaths[0];
+    const ext = path.extname(src).toLowerCase();
+    const isVideo = ext === '.mp4' || ext === '.webm';
+    const bgDir = path.join(customUiDir, 'bg');
+    fs.mkdirSync(bgDir, { recursive: true });
+    const fileName = `wallpaper-${Date.now()}${ext}`;
+    fs.copyFileSync(src, path.join(bgDir, fileName));
+    const url = `ttsu-asset://custom/bg/${encodeURIComponent(fileName)}`;
+    return { url, type: isVideo ? 'video' : 'image' };
+  });
+
+  ipcMain.handle('ui:pickL2dZip', async () => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const res = await dialog.showOpenDialog(win!, {
+      title: 'Import Live2D Cubism 3/4 Model (.zip containing *.model3.json)',
+      properties: ['openFile'],
+      filters: [{ name: 'Live2D Model Archive (.zip)', extensions: ['zip'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+
+    const zipPath = res.filePaths[0];
+    const zip = await JSZip.loadAsync(fs.readFileSync(zipPath));
+    const destSub = `l2d-zip-${Date.now()}`;
+    const destRoot = path.join(customUiDir, destSub);
+    fs.mkdirSync(destRoot, { recursive: true });
+
+    let modelJsonRel: string | null = null;
+    for (const [entryName, file] of Object.entries(zip.files)) {
+      if (file.dir) continue;
+      const safeName = entryName.replace(/\\/g, '/').replace(/^\/+/, '');
+      if (safeName.includes('..') || safeName.endsWith('.cmo3') || safeName.endsWith('.can3')) {
+        continue;
+      }
+      const outPath = path.join(destRoot, safeName);
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      const buf = await file.async('nodebuffer');
+      fs.writeFileSync(outPath, buf);
+      if (safeName.toLowerCase().endsWith('.model3.json') && !modelJsonRel) {
+        modelJsonRel = safeName;
+      }
+    }
+
+    if (!modelJsonRel) {
+      fs.rmSync(destRoot, { recursive: true, force: true });
+      throw new Error('Could not find a *.model3.json file inside the selected ZIP archive.');
+    }
+
+    const encodedRel = modelJsonRel
+      .split('/')
+      .map((seg) => encodeURIComponent(seg))
+      .join('/');
+    return {
+      url: `ttsu-asset://custom/${destSub}/${encodedRel}`,
+      name: path.basename(modelJsonRel, '.model3.json'),
+    };
+  });
+
+  ipcMain.handle('ui:pickL2dMedia', async () => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const res = await dialog.showOpenDialog(win!, {
+      title: 'Choose Animated Character (Transparent WebM / GIF / WebP / PNG)',
+      properties: ['openFile'],
+      filters: [{ name: 'Animated Character Media', extensions: ['webm', 'gif', 'webp', 'png', 'apng'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    const src = res.filePaths[0];
+    const ext = path.extname(src).toLowerCase();
+    const l2dDir = path.join(customUiDir, 'l2d-media');
+    fs.mkdirSync(l2dDir, { recursive: true });
+    const fileName = `character-${Date.now()}${ext}`;
+    fs.copyFileSync(src, path.join(l2dDir, fileName));
+    return { url: `ttsu-asset://custom/l2d-media/${encodeURIComponent(fileName)}` };
+  });
+
+  ipcMain.handle('ui:pickL2dFolder', async () => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const res = await dialog.showOpenDialog(win!, {
+      title: 'Select Live2D HTML/WebGL Widget Folder (containing index.html)',
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    const srcDir = res.filePaths[0];
+    const indexHtml = path.join(srcDir, 'index.html');
+    if (!fs.existsSync(indexHtml)) {
+      throw new Error('Selected Live2D folder must contain an index.html entry file.');
+    }
+    const destSub = `l2d-html-${Date.now()}`;
+    const destDir = path.join(customUiDir, destSub);
+    copyDirRecursive(srcDir, destDir);
+    return { url: `ttsu-asset://custom/${destSub}/index.html` };
+  });
+
+  // FSRS-5 Immersion SRS Deck
+  ipcMain.handle('srs:getDecks', () => srsStore.getDecks());
+  ipcMain.handle('srs:createDeck', (_e, input) => srsStore.createDeck(input));
+  ipcMain.handle('srs:updateDeck', (_e, deckId: string, patch) =>
+    srsStore.updateDeck(deckId, patch)
+  );
+  ipcMain.handle('srs:deleteDeck', (_e, deckId: string) => srsStore.deleteDeck(deckId));
+  ipcMain.handle('srs:addCard', (_e, input) => srsStore.addCard(input));
+  ipcMain.handle('srs:getCards', (_e, deckId?: string) => srsStore.getCards(deckId));
+  ipcMain.handle('srs:getMinedKeys', () => srsStore.getMinedSourceKeys());
+  ipcMain.handle('srs:updateCard', (_e, cardId: string, patch) =>
+    srsStore.updateCard(cardId, patch)
+  );
+  ipcMain.handle('srs:deleteCard', (_e, cardId: string) => srsStore.deleteCard(cardId));
+  ipcMain.handle('srs:deleteCards', (_e, cardIds: string[]) => srsStore.deleteCards(cardIds));
+  ipcMain.handle('srs:moveCards', (_e, cardIds: string[], targetDeckId: string) =>
+    srsStore.moveCards(cardIds, targetDeckId)
+  );
+  ipcMain.handle('srs:setSuspendedBulk', (_e, cardIds: string[], suspended: boolean) =>
+    srsStore.setSuspendedBulk(cardIds, suspended)
+  );
+  ipcMain.handle('srs:getDueQueue', (_e, deckId?: string, cramMode?: boolean) =>
+    srsStore.getDueQueue(deckId, Date.now(), Boolean(cramMode))
+  );
+  ipcMain.handle('srs:submitReview', (_e, cardId: string, rating: Rating, durationMs?: number) =>
+    srsStore.submitReview(cardId, rating, durationMs || 0)
+  );
+  ipcMain.handle('srs:getAnalytics', (_e, deckId?: string) => srsStore.getAnalytics(deckId));
+
+  ipcMain.handle('srs:exportAnki', async (_e, deckId?: string) => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const res = await dialog.showSaveDialog(win!, {
+      title: 'Export Anki-Compatible Deck (.txt TSV)',
+      defaultPath: 'ttsu-immersion-anki-deck.txt',
+      filters: [{ name: 'Anki TSV Import File', extensions: ['txt', 'tsv'] }],
+    });
+    if (res.canceled || !res.filePath) return null;
+    const tsv = srsStore.exportAnkiTsv(deckId);
+    fs.writeFileSync(res.filePath, tsv, 'utf8');
+    return res.filePath;
+  });
+
+  // Cross-Device JSON Backup & Restore (Windows <-> Android)
+  const buildBackupJson = () => {
+    const payload = {
+      schema: 'ttsu-grammar-reader-backup-v1',
+      exportedAt: Date.now(),
+      sourcePlatform: 'windows',
+      srs: srsStore.exportRawData(),
+      studyStatuses: studyStore.getStatuses(),
+      vocabStatuses: studyStore.getVocabStatuses(),
+      bookProgress: libraryStore.getAll().map((b) => ({
+        title: b.title,
+        fileName: b.fileName,
+        chapterIndex: b.chapterIndex,
+        pageInChapter: b.pageInChapter,
+        totalChapters: b.totalChapters,
+        progressPercent: b.progressPercent,
+        lastReadAt: b.lastReadAt,
+      })),
+    };
+    return JSON.stringify(payload, null, 2);
+  };
+
+  ipcMain.handle('sync:exportBackupJson', () => buildBackupJson());
+
+  ipcMain.handle('sync:exportBackupDialog', async () => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const stamp = new Date().toISOString().slice(0, 10);
+    const res = await dialog.showSaveDialog(win!, {
+      title: 'Export Ttsu Grammar Reader Backup (.json)',
+      defaultPath: `ttsu-backup-${stamp}.json`,
+      filters: [{ name: 'Ttsu Backup JSON', extensions: ['json'] }],
+    });
+    if (res.canceled || !res.filePath) return null;
+    fs.writeFileSync(res.filePath, buildBackupJson(), 'utf8');
+    return res.filePath;
+  });
+
+  ipcMain.handle('sync:importBackupJson', (_e, rawJson: string) => {
+    const parsed = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('Invalid backup JSON file');
+    }
+    const srsSummary = srsStore.importMergeData(parsed.srs || {});
+    const statusSummary = studyStore.mergeStatuses(parsed.studyStatuses, parsed.vocabStatuses);
+    const updatedBooks = libraryStore.mergeBookProgress(parsed.bookProgress || []);
+    return {
+      ...srsSummary,
+      ...statusSummary,
+      updatedBooks,
+    };
+  });
+}
+
+app.whenReady().then(() => {
+  const userData = app.getPath('userData');
+  customUiDir = path.join(userData, 'custom-ui');
+  fs.mkdirSync(customUiDir, { recursive: true });
+
+  // Register ttsu-asset:// protocol safely scoped to customUiDir AND bundled live2d dir
+  const bundledL2dDir = getBundledResourcePath('live2d');
+  protocol.handle('ttsu-asset', (request) => {
+    const u = new URL(request.url);
+    const relPath = decodeURIComponent(u.pathname).replace(/^\/+/, '');
+    const baseRoot = u.hostname === 'bundled-l2d' ? bundledL2dDir : customUiDir;
+    const fullPath = path.resolve(baseRoot, relPath);
+    if (!fullPath.startsWith(path.resolve(baseRoot))) {
+      return new Response('Forbidden', { status: 403 });
+    }
+    if (!fs.existsSync(fullPath)) {
+      return new Response('Not Found', { status: 404 });
+    }
+    return net.fetch(pathToFileURL(fullPath).toString());
+  });
+
+  libraryStore = new LibraryStore(userData);
+  studyStore = new StudyStore(userData);
+  translator = new ParagraphTranslator(userData);
+  audioEngine = new JapaneseAudioEngine(userData);
+  srsStore = new SrsStore(userData);
+
+  registerIpcHandlers();
+  startGrammarWorker();
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (grammarWorker) {
+    grammarWorker.terminate().catch(() => {});
+  }
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});

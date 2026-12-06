@@ -1,0 +1,631 @@
+import type { AnalyzePageSentenceInput, JlptLevel } from './types';
+import type { TokenizerLike } from './grammarEngineCore';
+
+export type RawVocabTuple = [
+  string,
+  string,
+  string,
+  string[],
+  number,
+  string,
+  number[],
+  Array<[string[], string[]]>,
+  Array<[string, string, string]>,
+];
+
+export type RawKanjiTuple = [string, string, string[], string, number];
+
+export interface RawVocabBundle {
+  version: number;
+  meta: {
+    title: string;
+    jmdictVersion: string;
+    entryCount: number;
+    jlptEntryCount: number;
+    exampleWordCount: number;
+    kanjiCount: number;
+    sources: string[];
+  };
+  entries: RawVocabTuple[];
+  kanji: Record<string, RawKanjiTuple>;
+}
+
+export interface VocabExampleSentence {
+  jp: string;
+  en: string;
+  highlightTerm: string;
+  source: 'tatoeba' | 'book';
+}
+
+export interface KanjiDetail {
+  char: string;
+  on: string;
+  kun: string;
+  meanings: string[];
+  jlpt: string;
+  strokes: number;
+}
+
+export interface VocabSense {
+  pos: string[];
+  glosses: string[];
+}
+
+export interface VocabOccurrence {
+  sentenceIndex: number;
+  sentenceText: string;
+  surface: string;
+  startOffset: number;
+  endOffset: number;
+}
+
+export interface VocabEntryResult {
+  id: string;
+  headword: string;
+  reading: string;
+  jlpt: JlptLevel;
+  common: boolean;
+  pitch: number[];
+  senses: VocabSense[];
+  examples: VocabExampleSentence[];
+  kanjiBreakdown: KanjiDetail[];
+  occurrences: VocabOccurrence[];
+}
+
+export interface PageVocabAnalysisResult {
+  totalUniqueVocab: number;
+  totalVocabHits: number;
+  jlptCounts: Record<JlptLevel, number>;
+  vocabItems: VocabEntryResult[];
+  elapsedMs: number;
+}
+
+export interface HoverLookupMatch {
+  id: string;
+  headword: string;
+  reading: string;
+  matchedSurface: string;
+  matchLength: number;
+  jlpt: JlptLevel;
+  common: boolean;
+  pitch: number[];
+  senses: VocabSense[];
+  examples: VocabExampleSentence[];
+  kanjiBreakdown: KanjiDetail[];
+  deinflectedFrom?: string;
+}
+
+export interface HoverLookupResult {
+  queryText: string;
+  matchLength: number;
+  matches: HoverLookupMatch[];
+  grammarHint?: {
+    key: string;
+    headword: string;
+    jlpt: JlptLevel;
+    shortMeaning: string;
+  };
+}
+
+export interface VocabDictionaryInfo {
+  loaded: boolean;
+  title: string;
+  jmdictVersion: string;
+  entryCount: number;
+  jlptEntryCount: number;
+  exampleWordCount: number;
+  kanjiCount: number;
+  sources: string[];
+}
+
+const KANJI_RE = /[\u4E00-\u9FFF\u3400-\u4DBF]/;
+const KANA_ONLY_RE = /^[\u3040-\u309F\u30A0-\u30FFー]+$/;
+const HAS_JP_RE = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/;
+
+const CONTENT_POS = new Set(['名詞', '動詞', '形容詞', '副詞', '連体詞', '感動詞']);
+const SKIP_NOUN_SUBPOS = new Set(['非自立', '代名詞', '数', '接尾', '特殊']);
+const SKIP_SINGLE_KANA_VOCAB = new Set([
+  'の', 'ん', 'に', 'は', 'が', 'を', 'で', 'と', 'も', 'へ', 'か', 'や', 'て', 'た', 'だ',
+  'な', 'ね', 'よ', 'わ', 'さ', 'ぞ', 'ぜ', 'し', 'ば', 'ら', 'こ', 'そ', 'ど', 'あ', 'い',
+  'う', 'え', 'お', 'す', 'る', 'く', 'つ', 'ぬ', 'ふ', 'む', 'ゆ', 'れ', 'ろ',
+]);
+
+function katakanaToHiragana(str: string): string {
+  return str.replace(/[\u30A1-\u30F6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
+}
+
+function normalizeJlpt(raw: string): JlptLevel {
+  if (raw === 'N1' || raw === 'N2' || raw === 'N3' || raw === 'N4' || raw === 'N5') return raw;
+  return 'other';
+}
+
+const JLPT_SORT_WEIGHT: Record<JlptLevel, number> = {
+  N5: 5,
+  N4: 4,
+  N3: 3,
+  N2: 2,
+  N1: 1,
+  other: 0,
+};
+
+export class CoreVocabEngine {
+  private entries: RawVocabTuple[] = [];
+  private kanjiMap: Record<string, RawKanjiTuple> = {};
+  private lookupIndex = new Map<string, number[]>();
+  private meta: VocabDictionaryInfo = {
+    loaded: false,
+    title: '',
+    jmdictVersion: '',
+    entryCount: 0,
+    jlptEntryCount: 0,
+    exampleWordCount: 0,
+    kanjiCount: 0,
+    sources: [],
+  };
+
+  loadParsedBundle(parsed: RawVocabBundle): VocabDictionaryInfo {
+    this.entries = parsed.entries;
+    this.kanjiMap = parsed.kanji || {};
+    this.lookupIndex = new Map<string, number[]>();
+
+    const addKey = (k: string, idx: number) => {
+      if (!k) return;
+      let arr = this.lookupIndex.get(k);
+      if (!arr) {
+        arr = [idx];
+        this.lookupIndex.set(k, arr);
+      } else if (arr.length < 12 && !arr.includes(idx)) {
+        arr.push(idx);
+      }
+    };
+
+    for (let i = 0; i < this.entries.length; i++) {
+      const e = this.entries[i];
+      addKey(e[1], i);
+      if (e[2] && e[2] !== e[1]) addKey(e[2], i);
+      for (const alt of e[3]) {
+        addKey(alt, i);
+      }
+    }
+
+    this.meta = {
+      loaded: true,
+      ...parsed.meta,
+    };
+    return this.meta;
+  }
+
+  getInfo(): VocabDictionaryInfo {
+    return { ...this.meta };
+  }
+
+  private extractKanjiBreakdown(text: string): KanjiDetail[] {
+    const out: KanjiDetail[] = [];
+    const seen = new Set<string>();
+    for (const ch of text) {
+      if (!KANJI_RE.test(ch) || seen.has(ch)) continue;
+      seen.add(ch);
+      const raw = this.kanjiMap[ch];
+      if (!raw) continue;
+      out.push({
+        char: ch,
+        on: raw[0],
+        kun: raw[1],
+        meanings: raw[2],
+        jlpt: raw[3],
+        strokes: raw[4],
+      });
+    }
+    return out;
+  }
+
+  private scoreEntry(entry: RawVocabTuple, term: string, readingHint?: string): number {
+    let score = 0;
+    const termIsKanaOnly = KANA_ONLY_RE.test(term);
+    if (entry[1] === term) score += 50;
+    else if (entry[2] === term) {
+      score += termIsKanaOnly && !KANA_ONLY_RE.test(entry[1]) ? 16 : 30;
+    } else {
+      score += 12;
+    }
+
+    if (readingHint) {
+      const hira = katakanaToHiragana(readingHint);
+      if (entry[2] === hira || entry[2] === readingHint) score += 35;
+    }
+    if (entry[4] === 1) score += 28;
+    if (entry[5]) score += 15 + (JLPT_SORT_WEIGHT[normalizeJlpt(entry[5])] || 0);
+    if (entry[8].length > 0) score += 10;
+    return score;
+  }
+
+  private findBestEntries(term: string, readingHint?: string, limit = 3): RawVocabTuple[] {
+    const idxs = this.lookupIndex.get(term);
+    if (!idxs || idxs.length === 0) return [];
+    const scored = idxs.map((idx) => ({
+      entry: this.entries[idx],
+      score: this.scoreEntry(this.entries[idx], term, readingHint),
+    }));
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, limit).map((s) => s.entry);
+  }
+
+  private resolveExamples(
+    entry: RawVocabTuple,
+    extraBookSentences?: string[]
+  ): VocabExampleSentence[] {
+    const out: VocabExampleSentence[] = [];
+    const seenJp = new Set<string>();
+
+    for (const ex of entry[8]) {
+      if (seenJp.has(ex[0])) continue;
+      seenJp.add(ex[0]);
+      out.push({
+        jp: ex[0],
+        en: ex[1],
+        highlightTerm: ex[2] || entry[1],
+        source: 'tatoeba',
+      });
+    }
+
+    if (out.length === 0 && entry[1].length >= 2) {
+      const target = entry[1];
+      let scanned = 0;
+      for (let i = 0; i < this.entries.length && out.length < 2 && scanned < 65000; i++) {
+        const e = this.entries[i];
+        if (e[8].length === 0) continue;
+        scanned++;
+        for (const ex of e[8]) {
+          if (ex[0].includes(target) && !seenJp.has(ex[0])) {
+            seenJp.add(ex[0]);
+            out.push({
+              jp: ex[0],
+              en: ex[1],
+              highlightTerm: target,
+              source: 'tatoeba',
+            });
+            break;
+          }
+        }
+      }
+    }
+
+    if (extraBookSentences) {
+      for (const s of extraBookSentences) {
+        if (s && !seenJp.has(s) && (s.includes(entry[1]) || (entry[2] && s.includes(entry[2])))) {
+          seenJp.add(s);
+          out.push({
+            jp: s,
+            en: '',
+            highlightTerm: s.includes(entry[1]) ? entry[1] : entry[2],
+            source: 'book',
+          });
+          break;
+        }
+      }
+    }
+
+    return out.slice(0, 4);
+  }
+
+  private toVocabResult(entry: RawVocabTuple, occ: VocabOccurrence): VocabEntryResult {
+    return {
+      id: entry[0],
+      headword: entry[1],
+      reading: entry[2],
+      jlpt: normalizeJlpt(entry[5]),
+      common: entry[4] === 1,
+      pitch: entry[6],
+      senses: entry[7].map(([pos, glosses]) => ({ pos, glosses })),
+      examples: this.resolveExamples(entry),
+      kanjiBreakdown: this.extractKanjiBreakdown(entry[1]),
+      occurrences: [occ],
+    };
+  }
+
+  analyzePageVocab(
+    sentences: AnalyzePageSentenceInput[],
+    tokenizer: TokenizerLike | null
+  ): PageVocabAnalysisResult {
+    const startTime = performance.now();
+    const jlptCounts: Record<JlptLevel, number> = {
+      N1: 0,
+      N2: 0,
+      N3: 0,
+      N4: 0,
+      N5: 0,
+      other: 0,
+    };
+
+    if (!tokenizer || !this.meta.loaded) {
+      return {
+        totalUniqueVocab: 0,
+        totalVocabHits: 0,
+        jlptCounts,
+        vocabItems: [],
+        elapsedMs: 0,
+      };
+    }
+
+    const grouped = new Map<string, VocabEntryResult>();
+    let totalVocabHits = 0;
+
+    for (const sent of sentences) {
+      if (!sent.text || !sent.text.trim()) continue;
+      const tokens = tokenizer.tokenize(sent.text);
+
+      const starts: number[] = [];
+      const ends: number[] = [];
+      let cursor = 0;
+      for (let i = 0; i < tokens.length; i++) {
+        const idx = sent.text.indexOf(tokens[i].surface_form, cursor);
+        const s = idx >= 0 ? idx : cursor;
+        const e = s + tokens[i].surface_form.length;
+        starts.push(s);
+        ends.push(e);
+        cursor = e;
+      }
+
+      let i = 0;
+      while (i < tokens.length) {
+        const tok = tokens[i];
+        if (!HAS_JP_RE.test(tok.surface_form) || tok.pos === '記号') {
+          i++;
+          continue;
+        }
+
+        let matchedEntry: RawVocabTuple | null = null;
+        let consumedTokens = 1;
+
+        if (i + 1 < tokens.length && CONTENT_POS.has(tok.pos)) {
+          const next = tokens[i + 1];
+          if (
+            CONTENT_POS.has(next.pos) &&
+            !(tok.pos === '名詞' && SKIP_NOUN_SUBPOS.has(tok.pos_detail_1)) &&
+            next.pos !== '記号'
+          ) {
+            const nextBasic = next.basic_form && next.basic_form !== '*' ? next.basic_form : next.surface_form;
+            const compoundBasic = tok.surface_form + nextBasic;
+            const compoundSurf = tok.surface_form + next.surface_form;
+            const compoundReading =
+              tok.reading && next.reading ? katakanaToHiragana(tok.reading + next.reading) : undefined;
+
+            const hits =
+              this.findBestEntries(compoundBasic, compoundReading, 1)[0] ||
+              this.findBestEntries(compoundSurf, compoundReading, 1)[0];
+            if (hits && (hits[4] === 1 || hits[5] || KANJI_RE.test(hits[1]))) {
+              matchedEntry = hits;
+              consumedTokens = 2;
+            }
+          }
+        }
+
+        if (!matchedEntry) {
+          if (!CONTENT_POS.has(tok.pos)) {
+            i++;
+            continue;
+          }
+          if (tok.pos === '名詞' && SKIP_NOUN_SUBPOS.has(tok.pos_detail_1)) {
+            i++;
+            continue;
+          }
+          if (tok.pos === '動詞' && (tok.pos_detail_1 === '非自立' || tok.pos_detail_1 === '接尾')) {
+            i++;
+            continue;
+          }
+          if (tok.pos === '形容詞' && tok.pos_detail_1 === '非自立') {
+            i++;
+            continue;
+          }
+
+          const lemma = tok.basic_form && tok.basic_form !== '*' ? tok.basic_form : tok.surface_form;
+          if (lemma.length === 1 && SKIP_SINGLE_KANA_VOCAB.has(lemma)) {
+            i++;
+            continue;
+          }
+          if (KANA_ONLY_RE.test(lemma) && lemma.length === 1) {
+            i++;
+            continue;
+          }
+          if (
+            tok.pos === '動詞' &&
+            KANA_ONLY_RE.test(tok.surface_form) &&
+            (lemma === 'する' || lemma === 'いる' || lemma === 'ある' || lemma === 'なる')
+          ) {
+            i++;
+            continue;
+          }
+
+          const readingHint = tok.reading ? katakanaToHiragana(tok.reading) : undefined;
+          matchedEntry =
+            this.findBestEntries(lemma, readingHint, 1)[0] ||
+            (lemma !== tok.surface_form ? this.findBestEntries(tok.surface_form, readingHint, 1)[0] : null);
+        }
+
+        if (matchedEntry) {
+          const endTok = i + consumedTokens - 1;
+          const occ: VocabOccurrence = {
+            sentenceIndex: sent.index,
+            sentenceText: sent.text,
+            surface: sent.text.slice(starts[i], ends[endTok]),
+            startOffset: starts[i],
+            endOffset: ends[endTok],
+          };
+
+          const existing = grouped.get(matchedEntry[0]);
+          if (existing) {
+            existing.occurrences.push(occ);
+          } else {
+            grouped.set(matchedEntry[0], this.toVocabResult(matchedEntry, occ));
+          }
+          totalVocabHits++;
+        }
+
+        i += consumedTokens;
+      }
+    }
+
+    const vocabItems = Array.from(grouped.values());
+    for (const v of vocabItems) {
+      jlptCounts[v.jlpt] = (jlptCounts[v.jlpt] || 0) + 1;
+    }
+
+    return {
+      totalUniqueVocab: vocabItems.length,
+      totalVocabHits,
+      jlptCounts,
+      vocabItems,
+      elapsedMs: Math.round(performance.now() - startTime),
+    };
+  }
+
+  lookupAtCursor(
+    textSlice: string,
+    tokenizer: TokenizerLike | null,
+    contextSentence?: string
+  ): HoverLookupResult {
+    const clean = textSlice.replace(/^[\s\u3000]+/, '').slice(0, 24);
+    if (!clean || !HAS_JP_RE.test(clean[0]) || !this.meta.loaded) {
+      return { queryText: clean, matchLength: 0, matches: [] };
+    }
+
+    const foundMap = new Map<string, HoverLookupMatch>();
+    let bestMatchLen = 0;
+
+    const addMatch = (
+      entry: RawVocabTuple,
+      matchedSurface: string,
+      matchLength: number,
+      deinflectedFrom?: string
+    ) => {
+      if (foundMap.has(entry[0])) return;
+      if (matchLength > bestMatchLen) bestMatchLen = matchLength;
+      foundMap.set(entry[0], {
+        id: entry[0],
+        headword: entry[1],
+        reading: entry[2],
+        matchedSurface,
+        matchLength,
+        jlpt: normalizeJlpt(entry[5]),
+        common: entry[4] === 1,
+        pitch: entry[6],
+        senses: entry[7].map(([pos, glosses]) => ({ pos, glosses })),
+        examples: this.resolveExamples(entry, contextSentence ? [contextSentence] : undefined),
+        kanjiBreakdown: this.extractKanjiBreakdown(entry[1]),
+        deinflectedFrom,
+      });
+    };
+
+    if (tokenizer) {
+      const tokens = tokenizer.tokenize(clean);
+      if (tokens.length > 0) {
+        for (let span = Math.min(3, tokens.length); span >= 2; span--) {
+          const slice = tokens.slice(0, span);
+          const surf = slice.map((t) => t.surface_form).join('');
+          const last = slice[slice.length - 1];
+          const lastBasic = last.basic_form && last.basic_form !== '*' ? last.basic_form : last.surface_form;
+          const lemmatized =
+            slice
+              .slice(0, -1)
+              .map((t) => t.surface_form)
+              .join('') + lastBasic;
+          const readingHint = slice.every((t) => t.reading)
+            ? katakanaToHiragana(slice.map((t) => t.reading).join(''))
+            : undefined;
+
+          for (const candidate of [lemmatized, surf]) {
+            const hits = this.findBestEntries(candidate, readingHint, 2);
+            for (const h of hits) {
+              addMatch(h, surf, surf.length, candidate !== surf ? candidate : undefined);
+            }
+            if (hits.length > 0) break;
+          }
+        }
+
+        const t0 = tokens[0];
+        const surf0 = t0.surface_form;
+        const basic0 = t0.basic_form && t0.basic_form !== '*' ? t0.basic_form : surf0;
+        const reading0 = t0.reading ? katakanaToHiragana(t0.reading) : undefined;
+
+        for (const candidate of [basic0, surf0]) {
+          const hits = this.findBestEntries(candidate, reading0, 3);
+          for (const h of hits) {
+            addMatch(h, surf0, surf0.length, candidate !== surf0 ? candidate : undefined);
+          }
+        }
+      }
+    }
+
+    const maxPrefix = Math.min(12, clean.length);
+    for (let len = maxPrefix; len >= 1; len--) {
+      const sub = clean.slice(0, len);
+      if (!HAS_JP_RE.test(sub)) continue;
+      if (len === 1 && foundMap.size > 0 && !KANJI_RE.test(sub)) continue;
+
+      const hits = this.findBestEntries(sub, undefined, 2);
+      for (const h of hits) {
+        addMatch(h, sub, len);
+      }
+      if (foundMap.size >= 5) break;
+    }
+
+    const matches = Array.from(foundMap.values())
+      .sort((a, b) => {
+        if (b.matchLength !== a.matchLength) return b.matchLength - a.matchLength;
+        if (a.common !== b.common) return a.common ? -1 : 1;
+        return JLPT_SORT_WEIGHT[b.jlpt] - JLPT_SORT_WEIGHT[a.jlpt];
+      })
+      .slice(0, 5);
+
+    return {
+      queryText: clean,
+      matchLength: matches[0]?.matchLength || bestMatchLen,
+      matches,
+    };
+  }
+
+  searchVocab(query: string, limit = 25): VocabEntryResult[] {
+    if (!this.meta.loaded) return [];
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+
+    const scored: Array<{ score: number; entry: RawVocabTuple }> = [];
+    const exactIdxs = this.lookupIndex.get(query.trim());
+    const seen = new Set<string>();
+    if (exactIdxs) {
+      for (const idx of exactIdxs) {
+        const e = this.entries[idx];
+        seen.add(e[0]);
+        scored.push({ score: 200 + (e[4] ? 20 : 0), entry: e });
+      }
+    }
+
+    for (let i = 0; i < this.entries.length && scored.length < 150; i++) {
+      const e = this.entries[i];
+      if (seen.has(e[0])) continue;
+      let sc = 0;
+      if (e[1].startsWith(q) || e[2].startsWith(q)) sc = 100;
+      else if (e[1].includes(q) || e[2].includes(q)) sc = 60;
+      else if (e[7].some(([, glosses]) => glosses.some((g) => g.toLowerCase().includes(q)))) sc = 40;
+      if (sc > 0) {
+        if (e[4] === 1) sc += 25;
+        if (e[5]) sc += 15;
+        scored.push({ score: sc, entry: e });
+      }
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, limit).map(({ entry }) => ({
+      id: entry[0],
+      headword: entry[1],
+      reading: entry[2],
+      jlpt: normalizeJlpt(entry[5]),
+      common: entry[4] === 1,
+      pitch: entry[6],
+      senses: entry[7].map(([pos, glosses]) => ({ pos, glosses })),
+      examples: this.resolveExamples(entry),
+      kanjiBreakdown: this.extractKanjiBreakdown(entry[1]),
+      occurrences: [],
+    }));
+  }
+}

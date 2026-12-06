@@ -1,0 +1,180 @@
+import { parentPort } from 'node:worker_threads';
+import fs from 'node:fs';
+import { OfflineGrammarEngine } from './grammarEngine';
+import { OfflineVocabEngine } from './vocabEngine';
+import { loadYomitanDictionary } from './yomitanLoader';
+import type { AnalyzePageSentenceInput } from './types';
+
+if (!parentPort) {
+  throw new Error('Grammar worker must be launched via worker_threads');
+}
+
+const grammarEngine = new OfflineGrammarEngine();
+const vocabEngine = new OfflineVocabEngine();
+
+let initPromise: Promise<void> | null = null;
+let currentDictInfo = {
+  title: '',
+  revision: '',
+  description: '',
+  author: '',
+  entryCount: 0,
+  patternCount: 0,
+  sourceFile: '',
+  isCustom: false,
+  loaded: false,
+  stylesCss: '',
+};
+
+interface WorkerRequest {
+  id: number;
+  type:
+    | 'init'
+    | 'loadDict'
+    | 'analyzePage'
+    | 'getDetail'
+    | 'search'
+    | 'getInfo'
+    | 'getVocabInfo'
+    | 'analyzePageVocab'
+    | 'hoverLookup'
+    | 'searchVocab';
+  payload?: Record<string, unknown>;
+}
+
+async function handleInit(
+  kuromojiDictPath: string,
+  zipPath: string,
+  vocabBundlePath: string,
+  cacheDir: string,
+  isCustom: boolean
+) {
+  await Promise.all([
+    grammarEngine.initTokenizer(kuromojiDictPath),
+    (async () => {
+      const loaded = await loadYomitanDictionary(zipPath, cacheDir, isCustom);
+      grammarEngine.setDictionary(loaded);
+      currentDictInfo = {
+        ...loaded.meta,
+        loaded: true,
+        stylesCss: loaded.stylesCss,
+      };
+    })(),
+    (async () => {
+      if (vocabBundlePath && fs.existsSync(vocabBundlePath)) {
+        vocabEngine.loadBundle(vocabBundlePath);
+      }
+    })(),
+  ]);
+}
+
+parentPort.on('message', async (msg: WorkerRequest) => {
+  try {
+    if (msg.type === 'init') {
+      const { kuromojiDictPath, zipPath, vocabBundlePath, cacheDir, isCustom } = msg.payload as {
+        kuromojiDictPath: string;
+        zipPath: string;
+        vocabBundlePath: string;
+        cacheDir: string;
+        isCustom: boolean;
+      };
+      initPromise = handleInit(kuromojiDictPath, zipPath, vocabBundlePath, cacheDir, isCustom);
+      await initPromise;
+      parentPort!.postMessage({ id: msg.id, ok: true, result: currentDictInfo });
+      return;
+    }
+
+    if (initPromise) {
+      await initPromise;
+    }
+
+    if (msg.type === 'loadDict') {
+      const { zipPath, cacheDir, isCustom } = msg.payload as {
+        zipPath: string;
+        cacheDir: string;
+        isCustom: boolean;
+      };
+      const loaded = await loadYomitanDictionary(zipPath, cacheDir, isCustom);
+      grammarEngine.setDictionary(loaded);
+      currentDictInfo = {
+        ...loaded.meta,
+        loaded: true,
+        stylesCss: loaded.stylesCss,
+      };
+      parentPort!.postMessage({ id: msg.id, ok: true, result: currentDictInfo });
+      return;
+    }
+
+    if (msg.type === 'getInfo') {
+      parentPort!.postMessage({ id: msg.id, ok: true, result: currentDictInfo });
+      return;
+    }
+
+    if (msg.type === 'getVocabInfo') {
+      parentPort!.postMessage({ id: msg.id, ok: true, result: vocabEngine.getInfo() });
+      return;
+    }
+
+    if (msg.type === 'analyzePage') {
+      const sentences = (msg.payload?.sentences as AnalyzePageSentenceInput[]) || [];
+      const result = grammarEngine.analyzePage(sentences);
+      parentPort!.postMessage({ id: msg.id, ok: true, result });
+      return;
+    }
+
+    if (msg.type === 'analyzePageVocab') {
+      const sentences = (msg.payload?.sentences as AnalyzePageSentenceInput[]) || [];
+      const result = vocabEngine.analyzePageVocab(sentences, grammarEngine.getTokenizer());
+      parentPort!.postMessage({ id: msg.id, ok: true, result });
+      return;
+    }
+
+    if (msg.type === 'hoverLookup') {
+      const textSlice = String(msg.payload?.textSlice || '');
+      const contextSentence =
+        typeof msg.payload?.contextSentence === 'string' ? msg.payload.contextSentence : undefined;
+      const result = vocabEngine.lookupAtCursor(
+        textSlice,
+        grammarEngine.getTokenizer(),
+        contextSentence
+      );
+      const grammarHint = grammarEngine.findGrammarAtStart(textSlice);
+      if (grammarHint) {
+        result.grammarHint = grammarHint;
+      }
+      parentPort!.postMessage({ id: msg.id, ok: true, result });
+      return;
+    }
+
+    if (msg.type === 'searchVocab') {
+      const query = String(msg.payload?.query || '');
+      const limit = Number(msg.payload?.limit || 25);
+      const result = vocabEngine.searchVocab(query, limit);
+      parentPort!.postMessage({ id: msg.id, ok: true, result });
+      return;
+    }
+
+    if (msg.type === 'getDetail') {
+      const key = String(msg.payload?.key || '');
+      const detail = await grammarEngine.getEntryDetail(key);
+      parentPort!.postMessage({ id: msg.id, ok: true, result: detail });
+      return;
+    }
+
+    if (msg.type === 'search') {
+      const query = String(msg.payload?.query || '');
+      const limit = Number(msg.payload?.limit || 30);
+      const results = grammarEngine.searchDictionary(query, limit);
+      parentPort!.postMessage({ id: msg.id, ok: true, result: results });
+      return;
+    }
+
+    parentPort!.postMessage({ id: msg.id, ok: false, error: `Unknown worker message: ${msg.type}` });
+  } catch (err) {
+    parentPort!.postMessage({
+      id: msg.id,
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+});
