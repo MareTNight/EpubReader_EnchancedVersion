@@ -11,7 +11,6 @@ interface HoverVocabPopupProps {
   settings: AppSettings;
   vocabStatuses: Record<string, StudyStatus>;
   minedKeys: Set<string>;
-  asSheet?: boolean;
   onSetVocabStatus: (vocabId: string, status: StudyStatus) => void;
   onMineHoverMatch: (match: HoverLookupMatch, contextSentence: string) => void;
   onOpenGrammar: (grammarKey: string) => void;
@@ -41,7 +40,6 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
   settings,
   vocabStatuses,
   minedKeys,
-  asSheet = false,
   onSetVocabStatus,
   onMineHoverMatch,
   onOpenGrammar,
@@ -84,50 +82,34 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
 
   return (
     <div
-      className={asSheet ? 'hover-vocab-popup hover-vocab-sheet' : 'hover-vocab-popup'}
-      style={asSheet ? undefined : posStyle}
+      className="hover-vocab-popup"
+      style={posStyle}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       onClick={(e) => e.stopPropagation()}
     >
-      {!asSheet && (
-        <div className="popup-topbar">
-          <span className="popup-topbar-label">
-            <Sparkles size={13} />
-            <span>JMdict + Tatoeba + Pitch</span>
-          </span>
-          <div className="popup-topbar-actions">
-            {contextSentence && (
-              <button
-                type="button"
-                className="popup-mini-btn"
-                onClick={() => onTranslateSentence(contextSentence)}
-                title={t('translateParagraphBtn')}
-              >
-                <Languages size={13} />
-                <span>{(settings.translationTargetLang || 'vi').toUpperCase()}</span>
-              </button>
-            )}
-            <button type="button" className="popup-close-btn" onClick={onClose} title={t('close')}>
-              <X size={14} />
+      <div className="popup-topbar">
+        <span className="popup-topbar-label">
+          <Sparkles size={13} />
+          <span>JMdict + Tatoeba + Pitch</span>
+        </span>
+        <div className="popup-topbar-actions">
+          {contextSentence && (
+            <button
+              type="button"
+              className="popup-mini-btn"
+              onClick={() => onTranslateSentence(contextSentence)}
+              title={t('translateParagraphBtn')}
+            >
+              <Languages size={13} />
+              <span>{(settings.translationTargetLang || 'vi').toUpperCase()}</span>
             </button>
-          </div>
-        </div>
-      )}
-
-      {asSheet && contextSentence && (
-        <div className="sheet-context-bar">
-          <span className="sheet-context-text">{contextSentence}</span>
-          <button
-            type="button"
-            className="popup-mini-btn"
-            onClick={() => onTranslateSentence(contextSentence)}
-          >
-            <Languages size={13} />
-            <span>{(settings.translationTargetLang || 'vi').toUpperCase()}</span>
+          )}
+          <button type="button" className="popup-close-btn" onClick={onClose} title={t('close')}>
+            <X size={14} />
           </button>
         </div>
-      )}
+      </div>
 
       <div className="popup-scroll">
         {result.grammarHint && (

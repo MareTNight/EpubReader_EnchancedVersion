@@ -852,14 +852,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="dict-info-head">
                   <strong>
                     {isVi
-                      ? '🔄 Sao lưu & Đồng bộ (Windows ↔ Android)'
-                      : '🔄 Backup & Sync (Windows ↔ Android)'}
+                      ? '🔄 Sao lưu & Khôi phục dữ liệu (.json)'
+                      : '🔄 Backup & Restore Data (.json)'}
                   </strong>
                 </div>
                 <p className="muted-note" style={{ margin: '6px 0 10px' }}>
                   {isVi
-                    ? 'Xuất/nhập 1 file .json để đồng bộ toàn bộ thẻ FSRS-5 SRS, lịch sử ôn tập, trạng thái Grammar/Vocab đã học và tiến độ đọc sách giữa máy tính và điện thoại Android (gộp thông minh không ghi đè dữ liệu mới).'
-                    : 'Export or import a single .json backup to sync FSRS-5 SRS decks/cards/logs, known Grammar/Vocab statuses, and book reading progress between Windows and Android (smart merge preserves newest progress).'}
+                    ? 'Xuất/nhập 1 file .json để sao lưu hoặc chuyển toàn bộ thẻ FSRS-5 SRS, lịch sử ôn tập, trạng thái Grammar/Vocab đã học và tiến độ đọc sách sang máy tính khác (gộp thông minh không ghi đè dữ liệu mới).'
+                    : 'Export or import a single .json backup to save or transfer FSRS-5 SRS decks/cards/logs, known Grammar/Vocab statuses, and book reading progress across machines (smart merge preserves newest progress).'}
                 </p>
                 <div className="dict-actions">
                   <button

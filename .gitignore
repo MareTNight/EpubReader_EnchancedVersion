@@ -4,21 +4,10 @@ node_modules/
 # Build outputs & packaged binaries
 dist/
 dist-electron/
-dist-android/
 release/
 
 # Downloaded large dictionary archive (fetch via `npm run download-dict`)
 resources/dictionaries/*.zip
-
-# Android local config, generated web assets & Gradle build caches
-android/local.properties
-android/.gradle/
-android/build/
-android/app/build/
-android/capacitor-cordova-android-plugins/build/
-android/app/src/main/assets/public/
-android/app/src/main/assets/capacitor.config.json
-android/app/src/main/assets/capacitor.plugins.json
 
 # Environment, logs & OS artifacts
 .env

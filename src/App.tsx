@@ -15,8 +15,6 @@ import { SrsDeckView } from './components/SrsDeckView';
 import { CustomBackgroundLayer } from './components/CustomBackgroundLayer';
 import { Live2DCompanion } from './components/Live2DCompanion';
 import { AudioControlBar } from './components/AudioControlBar';
-import { MobileNavBar } from './components/MobileNavBar';
-import { isMobileMode } from './platform/env';
 
 const FALLBACK_SETTINGS: AppSettings = {
   language: 'vi',
@@ -64,13 +62,6 @@ export const App: React.FC = () => {
   const [dictInfo, setDictInfo] = useState<DictionaryInfo | null>(null);
   const [vocabDictInfo, setVocabDictInfo] = useState<VocabDictionaryInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [isMobile, setIsMobile] = useState<boolean>(() => isMobileMode());
-
-  useEffect(() => {
-    const onResize = () => setIsMobile(isMobileMode());
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
 
   // SRS state
   const [minedKeys, setMinedKeys] = useState<Set<string>>(new Set());
@@ -270,16 +261,9 @@ export const App: React.FC = () => {
   }, [refreshSrsMeta]);
 
   const hasCustomBg = settings.customBgType !== 'none';
-  const showMobileBottomNav = isMobile && (!activeBook || srsOpen);
-  const inMobileReading = isMobile && Boolean(activeBook) && !srsOpen;
 
   return (
-    <div
-      className={`app-root ${hasCustomBg ? 'has-custom-bg' : ''} ${isMobile ? 'is-mobile-mode' : ''} ${
-        showMobileBottomNav ? 'has-mobile-nav' : ''
-      }`}
-      data-theme={settings.theme}
-    >
+    <div className={`app-root ${hasCustomBg ? 'has-custom-bg' : ''}`} data-theme={settings.theme}>
       <CustomBackgroundLayer settings={settings} />
 
       <div className="app-foreground">
@@ -342,33 +326,10 @@ export const App: React.FC = () => {
         settings={settings}
         mood={companionMood}
         bubbleText={companionBubble}
-        compactReadingMode={inMobileReading}
-        bottomSafeOffset={showMobileBottomNav ? 82 : 48}
         onHide={() => handleUpdateSettings({ l2dEnabled: false })}
       />
 
-      <AudioControlBar
-        language={settings.language}
-        bottomOffsetPx={showMobileBottomNav ? 78 : inMobileReading ? 68 : 22}
-      />
-
-      {showMobileBottomNav && (
-        <MobileNavBar
-          activeTab={settingsOpen ? 'settings' : srsOpen ? 'srs' : 'library'}
-          language={settings.language}
-          dueCardsCount={dueCardsCount}
-          onSelectLibrary={() => {
-            setSrsOpen(false);
-            setActiveBook(null);
-            setSettingsOpen(false);
-          }}
-          onSelectSrs={() => {
-            setSrsOpen(true);
-            setSettingsOpen(false);
-          }}
-          onOpenSettings={() => setSettingsOpen(true)}
-        />
-      )}
+      <AudioControlBar language={settings.language} bottomOffsetPx={22} />
 
       {settingsOpen && (
         <SettingsModal

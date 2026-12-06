@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { EyeOff, Minimize2, Move } from 'lucide-react';
+import { EyeOff, Move } from 'lucide-react';
 import type { AppSettings, CompanionMood } from '../types';
 import { subscribeAudioLevel } from '../utils/audioPlayer';
-import { getBundledHibikiUrl } from '../platform/env';
 import { CubismLive2DCanvas } from './CubismLive2DCanvas';
 
 import chibiIdleUrl from '../assets/companion/chibi_idle.png';
@@ -14,12 +13,12 @@ interface Live2DCompanionProps {
   settings: AppSettings;
   mood: CompanionMood;
   bubbleText: string | null;
-  compactReadingMode?: boolean;
-  bottomSafeOffset?: number;
   onHide: () => void;
 }
 
 type ExpressionKey = 'idle' | 'blink' | 'talk' | 'happy';
+
+const BUNDLED_HIBIKI_URL = 'ttsu-asset://bundled-l2d/hibiki/hibiki.model3.json';
 
 const VERTEX_SHADER_SRC = `
   attribute vec2 a_uv;
@@ -134,24 +133,12 @@ export const Live2DCompanion: React.FC<Live2DCompanionProps> = ({
   settings,
   mood,
   bubbleText,
-  compactReadingMode = false,
-  bottomSafeOffset = 48,
   onHide,
 }) => {
-  const [pos, setPos] = useState({ x: 14, y: bottomSafeOffset });
+  const [pos, setPos] = useState({ x: 18, y: 48 });
   const [petSparkle, setPetSparkle] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
   const [fallbackExpr, setFallbackExpr] = useState<ExpressionKey>('idle');
-  const [mobileExpandedInReader, setMobileExpandedInReader] = useState(false);
-  const [isSpeakingLive, setIsSpeakingLive] = useState(false);
-
-  useEffect(() => {
-    if (!compactReadingMode) setMobileExpandedInReader(false);
-  }, [compactReadingMode]);
-
-  useEffect(() => {
-    setPos((prev) => ({ ...prev, y: Math.max(prev.y, bottomSafeOffset) }));
-  }, [bottomSafeOffset]);
 
   const widgetRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -179,7 +166,6 @@ export const Live2DCompanion: React.FC<Live2DCompanionProps> = ({
     return subscribeAudioLevel((level, speaking) => {
       audioLevelRef.current = level;
       speakingRef.current = speaking;
-      setIsSpeakingLive(speaking);
       if (webglFailed) {
         setFallbackExpr(speaking && level > 0.16 ? 'talk' : 'idle');
       }
@@ -370,39 +356,19 @@ export const Live2DCompanion: React.FC<Live2DCompanionProps> = ({
 
   if (!settings.l2dEnabled) return null;
 
-  // Smart context-aware mode on Android/Mobile EPUB Reading:
-  // Auto-collapse into a tiny unobtrusive avatar pill so EPUB text is 100% readable!
-  if (compactReadingMode && !mobileExpandedInReader) {
-    return (
-      <div className="l2d-mobile-pill-wrap">
-        {bubbleText && <div className="l2d-speech-bubble l2d-pill-bubble">{bubbleText}</div>}
-        <button
-          type="button"
-          className={`l2d-mobile-avatar-pill ${isSpeakingLive ? 'speaking-ring' : ''}`}
-          onClick={() => setMobileExpandedInReader(true)}
-          title="Mở Live2D Companion"
-        >
-          <img src={chibiIdleUrl} alt="Live2D Companion" className="l2d-avatar-thumb" />
-        </button>
-      </div>
-    );
-  }
-
-  const startDrag = (e: React.MouseEvent | React.TouchEvent) => {
-    const pt = 'touches' in e ? e.touches[0] : e;
-    if (!('touches' in e)) e.preventDefault();
+  const startDrag = (e: React.MouseEvent) => {
+    e.preventDefault();
     draggingRef.current = true;
-    dragStartRef.current = { mx: pt.clientX, my: pt.clientY, sx: pos.x, sy: pos.y };
-    const onMove = (ev: MouseEvent | TouchEvent) => {
+    dragStartRef.current = { mx: e.clientX, my: e.clientY, sx: pos.x, sy: pos.y };
+    const onMove = (ev: MouseEvent) => {
       if (!draggingRef.current) return;
-      const p = 'touches' in ev ? ev.touches[0] : ev;
       const nx = Math.max(
         4,
-        Math.min(window.innerWidth - 160, dragStartRef.current.sx + (p.clientX - dragStartRef.current.mx))
+        Math.min(window.innerWidth - 190, dragStartRef.current.sx + (ev.clientX - dragStartRef.current.mx))
       );
       const ny = Math.max(
         4,
-        Math.min(window.innerHeight - 200, dragStartRef.current.sy - (p.clientY - dragStartRef.current.my))
+        Math.min(window.innerHeight - 240, dragStartRef.current.sy - (ev.clientY - dragStartRef.current.my))
       );
       setPos({ x: nx, y: ny });
     };
@@ -410,13 +376,9 @@ export const Live2DCompanion: React.FC<Live2DCompanionProps> = ({
       draggingRef.current = false;
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
-      window.removeEventListener('touchmove', onMove);
-      window.removeEventListener('touchend', onUp);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
-    window.addEventListener('touchmove', onMove, { passive: true });
-    window.addEventListener('touchend', onUp);
   };
 
   const scale = settings.l2dScale || 1.0;
@@ -440,7 +402,7 @@ export const Live2DCompanion: React.FC<Live2DCompanionProps> = ({
 
   const cubismModelUrl =
     settings.l2dMode === 'hibiki-l2d'
-      ? getBundledHibikiUrl()
+      ? BUNDLED_HIBIKI_URL
       : settings.l2dMode === 'custom-l2d-zip' && settings.l2dCustomUrl
         ? settings.l2dCustomUrl
         : null;
@@ -459,25 +421,9 @@ export const Live2DCompanion: React.FC<Live2DCompanionProps> = ({
       {bubbleText && <div className="l2d-speech-bubble">{bubbleText}</div>}
 
       <div className="l2d-controls-overlay">
-        <button
-          type="button"
-          className="l2d-mini-btn"
-          onMouseDown={startDrag}
-          onTouchStart={startDrag}
-          title="Drag"
-        >
+        <button type="button" className="l2d-mini-btn" onMouseDown={startDrag} title="Drag">
           <Move size={11} />
         </button>
-        {compactReadingMode && (
-          <button
-            type="button"
-            className="l2d-mini-btn"
-            onClick={() => setMobileExpandedInReader(false)}
-            title="Thu gọn thành icon"
-          >
-            <Minimize2 size={11} />
-          </button>
-        )}
         <button type="button" className="l2d-mini-btn" onClick={onHide} title="Hide">
           <EyeOff size={11} />
         </button>

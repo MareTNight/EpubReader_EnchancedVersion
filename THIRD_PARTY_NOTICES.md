@@ -4,7 +4,6 @@ This project is built on top of and inspired by several remarkable open-source p
 
 ## Inspiration & UX References
 - **ッツ Ebook Reader (`ttu-ebook-reader`)** — https://reader.ttsu.app/
-- **Fushi Immersion App (`fushi.moe`)** — Inspiration for Material 3 Expressive mobile reading & bottom-sheet lookup workflows.
 
 ## Dictionaries & Linguistic Data
 - **Bee's Ultimate Grammar Dictionary** (`bee-san/bees-ultimate-grammar-dictionary`)
@@ -21,4 +20,4 @@ This project is built on top of and inspired by several remarkable open-source p
 - They are excluded from the MIT License of this repository; commercial redistribution must comply with Live2D Inc.'s license terms.
 
 ## Core Open-Source Libraries
-- Electron, React, TypeScript, Vite, Vitest, Capacitor, JSZip, PixiJS (`pixi.js`), `pixi-live2d-display`, Lucide Icons, `msedge-tts`, and the FSRS-5 spaced repetition algorithm (inspired by open-spaced-repetition).
+- Electron, React, TypeScript, Vite, Vitest, JSZip, PixiJS (`pixi.js`), `pixi-live2d-display`, Lucide Icons, `msedge-tts`, and the FSRS-5 spaced repetition algorithm (inspired by open-spaced-repetition).

@@ -2,7 +2,7 @@
   "name": "ttsu-grammar-reader",
   "productName": "Ttsu Grammar Reader",
   "version": "1.0.0",
-  "description": "Offline Japanese EPUB Reader & Immersion Suite for Windows and Android with Bee's Ultimate Grammar Dictionary, JLPT Vocab, Tatoeba Examples, FSRS-5 SRS, Live2D, and VI/EN Translation.",
+  "description": "Offline Windows Desktop Japanese EPUB Reader & Immersion Suite with Bee's Ultimate Grammar Dictionary, JLPT Vocab, Tatoeba Examples, FSRS-5 SRS, Live2D, and VI/EN Translation.",
   "author": "MareTNight",
   "license": "MIT",
   "repository": {
@@ -21,13 +21,9 @@
     "build-vocab": "node scripts/build-vocab-bundle.mjs",
     "build-sample": "node scripts/build-sample-epub.mjs",
     "setup-data": "node scripts/download-dict.mjs && node scripts/build-sample-epub.mjs",
-    "build:android-web": "vite build && node scripts/prepare-android-web.mjs && npx cap sync android",
     "dist:win": "npm run build && electron-builder --win --config electron-builder.yml"
   },
   "dependencies": {
-    "@capacitor/android": "^9.1.0",
-    "@capacitor/cli": "^9.1.0",
-    "@capacitor/core": "^9.1.0",
     "jszip": "^3.10.1",
     "kuromoji": "^0.1.2",
     "lucide-react": "^0.511.0",

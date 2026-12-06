@@ -47,8 +47,6 @@ import { GrammarSidebar } from './GrammarSidebar';
 import { VocabTab } from './VocabTab';
 import { TranslationTab } from './TranslationTab';
 import { HoverVocabPopup } from './HoverVocabPopup';
-import { MobileBottomSheet } from './MobileBottomSheet';
-import { isMobileMode } from '../platform/env';
 
 interface ReaderViewProps {
   book: BookMeta;
@@ -138,16 +136,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   } | null>(null);
 
   const [viewportSize, setViewportSize] = useState({ width: 800, height: 600 });
-  const [isMobile, setIsMobile] = useState<boolean>(() => isMobileMode());
-  const [mobileAnalysisOpen, setMobileAnalysisOpen] = useState(false);
-
-  useEffect(() => {
-    const onResize = () => setIsMobile(isMobileMode());
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
-  const touchStartRef = useRef<{ x: number; y: number; ts: number } | null>(null);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
@@ -600,80 +588,16 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   };
 
   const handleContentClick = (e: React.MouseEvent) => {
+    setHoverPopup(null);
+    lastScannedSliceRef.current = '';
     const target = e.target as HTMLElement | null;
     const mark = target?.closest('mark[data-gr-key]') as HTMLElement | null;
     if (mark && mark.dataset.grKey) {
       e.stopPropagation();
-      setHoverPopup(null);
-      lastScannedSliceRef.current = '';
       setActiveGrammarKey(mark.dataset.grKey);
       setSidebarTab('grammar');
-      if (isMobile) {
-        setMobileAnalysisOpen(true);
-      } else if (!settings.sidebarOpen) {
+      if (!settings.sidebarOpen) {
         onUpdateSettings({ sidebarOpen: true });
-      }
-      return;
-    }
-
-    // Fushi-style One-Tap Word Lookup on Mobile/Android!
-    if (isMobile && vocabReady && contentRef.current) {
-      const selText = window.getSelection()?.toString().trim() || '';
-      if (selText.length > 0) return; // Don't hijack active drag selection
-
-      const scan = scanTextAtPoint(e.clientX, e.clientY, contentRef.current, 24);
-      if (scan && scan.textSlice) {
-        const seq = ++hoverSeqRef.current;
-        window.desktopApi
-          .hoverLookup(scan.textSlice, scan.contextSentence)
-          .then((res) => {
-            if (seq !== hoverSeqRef.current) return;
-            if (res.matches.length === 0 && !res.grammarHint) {
-              setHoverPopup(null);
-              return;
-            }
-            if (res.matchLength > 0) {
-              selectScannedRange(scan.positions, res.matchLength);
-            }
-            setHoverPopup({
-              result: res,
-              anchorRect: scan.anchorRect,
-              contextSentence: scan.contextSentence,
-            });
-          })
-          .catch(() => {});
-        return;
-      }
-    }
-
-    setHoverPopup(null);
-    lastScannedSliceRef.current = '';
-  };
-
-  const handleCanvasTouchStart = (e: React.TouchEvent) => {
-    if (!isMobile || e.touches.length !== 1) return;
-    touchStartRef.current = {
-      x: e.touches[0].clientX,
-      y: e.touches[0].clientY,
-      ts: Date.now(),
-    };
-  };
-
-  const handleCanvasTouchEnd = (e: React.TouchEvent) => {
-    if (!isMobile || !touchStartRef.current || e.changedTouches.length !== 1) return;
-    const dx = e.changedTouches[0].clientX - touchStartRef.current.x;
-    const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
-    const dt = Date.now() - touchStartRef.current.ts;
-    touchStartRef.current = null;
-
-    if (dt < 550 && Math.abs(dx) > 54 && Math.abs(dx) > Math.abs(dy) * 1.4) {
-      // Swipe left/right respects Japanese Vertical RTL vs Horizontal LTR!
-      if (dx < 0) {
-        if (settings.writingMode === 'vertical') goPrevPage();
-        else goNextPage();
-      } else {
-        if (settings.writingMode === 'vertical') goNextPage();
-        else goPrevPage();
       }
     }
   };
@@ -709,9 +633,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     setSidebarTab('translate');
     setSelectionBtn(null);
     setHoverPopup(null);
-    if (isMobile) {
-      setMobileAnalysisOpen(true);
-    } else if (!settings.sidebarOpen) {
+    if (!settings.sidebarOpen) {
       onUpdateSettings({ sidebarOpen: true });
     }
   };
@@ -813,20 +735,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
           <button
             type="button"
-            className={`btn btn-ghost btn-sm ${
-              (isMobile ? mobileAnalysisOpen : settings.sidebarOpen) ? 'active' : ''
-            }`}
-            onClick={() => {
-              if (isMobile) setMobileAnalysisOpen((v) => !v);
-              else onUpdateSettings({ sidebarOpen: !settings.sidebarOpen });
-            }}
+            className={`btn btn-ghost btn-sm ${settings.sidebarOpen ? 'active' : ''}`}
+            onClick={() => onUpdateSettings({ sidebarOpen: !settings.sidebarOpen })}
             title={t('grammarPanel')}
           >
-            {(isMobile ? mobileAnalysisOpen : settings.sidebarOpen) ? (
-              <PanelRightClose size={16} />
-            ) : (
-              <PanelRightOpen size={16} />
-            )}
+            {settings.sidebarOpen ? <PanelRightClose size={16} /> : <PanelRightOpen size={16} />}
             <span>{t('grammarPanel')}</span>
           </button>
         </div>
@@ -879,8 +792,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 onWheel={handleWheel}
                 onMouseMove={handleReaderMouseMove}
                 onMouseUp={handleReaderMouseUp}
-                onTouchStart={handleCanvasTouchStart}
-                onTouchEnd={handleCanvasTouchEnd}
                 onMouseLeave={() => {
                   lastMouseRef.current.inside = false;
                 }}
@@ -964,30 +875,16 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   </button>
                 </div>
 
-                {isMobile ? (
-                  <button
-                    type="button"
-                    className="m3-analysis-fab-pill"
-                    onClick={() => setMobileAnalysisOpen(true)}
-                  >
-                    <Sparkles size={14} />
-                    <span>
-                      {t('tabGrammar')} ({analysis?.uniqueGrammarCount ?? 0}) •{' '}
-                      {t('tabVocab')} ({vocabAnalysis?.totalUniqueVocab ?? 0}) • {t('tabTranslate')}
-                    </span>
-                  </button>
-                ) : (
-                  <div className="footer-chapter-title" title={t('shiftHoverHint')}>
-                    {settings.shiftHoverLookup ? 'Shift + Hover = Vocab' : currentChapter?.title}
-                  </div>
-                )}
+                <div className="footer-chapter-title" title={t('shiftHoverHint')}>
+                  {settings.shiftHoverLookup ? 'Shift + Hover = Vocab' : currentChapter?.title}
+                </div>
               </footer>
             </>
           )}
         </section>
 
-        {/* Resizable Split Handle & Multi-Tab Analysis Sidebar (Desktop only; Mobile uses Fushi Bottom Sheet below) */}
-        {!isMobile && settings.sidebarOpen && (
+        {/* Resizable Split Handle & Multi-Tab Analysis Sidebar */}
+        {settings.sidebarOpen && (
           <>
             <div className="split-resizer" onMouseDown={startSidebarResize} />
             <div className="sidebar-container" style={{ width: `${settings.sidebarWidth}px` }}>
@@ -1118,183 +1015,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </button>
       )}
 
-      {/* Fushi-Style Mobile Page Analysis Bottom Sheet (Grammar/Quiz | Vocab JLPT | Dịch VI-EN) */}
-      {isMobile && (
-        <MobileBottomSheet
-          open={mobileAnalysisOpen}
-          initialDetent="expanded"
-          onClose={() => setMobileAnalysisOpen(false)}
-          title={
-            <div className="m3-sheet-tabs-inline">
-              <button
-                type="button"
-                className={`m3-sheet-tab-chip ${sidebarTab === 'grammar' ? 'active' : ''}`}
-                onClick={() => setSidebarTab('grammar')}
-              >
-                <Sparkles size={13} />
-                <span>
-                  {t('tabGrammar')} ({analysis?.uniqueGrammarCount ?? 0})
-                </span>
-              </button>
-              <button
-                type="button"
-                className={`m3-sheet-tab-chip ${sidebarTab === 'vocab' ? 'active' : ''}`}
-                onClick={() => setSidebarTab('vocab')}
-              >
-                <BookA size={13} />
-                <span>
-                  {t('tabVocab')} ({vocabAnalysis?.totalUniqueVocab ?? 0})
-                </span>
-              </button>
-              <button
-                type="button"
-                className={`m3-sheet-tab-chip ${sidebarTab === 'translate' ? 'active' : ''}`}
-                onClick={() => setSidebarTab('translate')}
-              >
-                <Languages size={13} />
-                <span>{t('tabTranslate')}</span>
-              </button>
-            </div>
-          }
-        >
-          <div className="m3-analysis-sheet-body">
-            {sidebarTab === 'grammar' && (
-              <GrammarSidebar
-                settings={settings}
-                analysis={analysis}
-                analyzing={analyzing}
-                dictReady={dictReady}
-                studyStatuses={studyStatuses}
-                selectedJlpt={selectedJlpt}
-                onToggleJlpt={handleToggleJlpt}
-                statusFilter={statusFilter}
-                onChangeStatusFilter={setStatusFilter}
-                activeGrammarKey={activeGrammarKey}
-                onSelectGrammar={setActiveGrammarKey}
-                onSetStudyStatus={onSetStudyStatus}
-                onUpdateSettings={onUpdateSettings}
-                minedKeys={minedKeys}
-                onMineGrammar={(gp) =>
-                  onMineCard({
-                    kind: 'grammar',
-                    sourceKey: `grammar:${gp.key}`,
-                    expression: gp.headword,
-                    reading: gp.reading,
-                    jlpt: gp.jlpt,
-                    meaning: gp.meaning,
-                    sentenceJp: gp.sentenceJp,
-                    bookTitle: epub?.title || book.title,
-                  })
-                }
-                onCompanionReact={onCompanionReact}
-              />
-            )}
-            {sidebarTab === 'vocab' && (
-              <VocabTab
-                settings={settings}
-                vocabAnalysis={vocabAnalysis}
-                analyzing={analyzing}
-                dictReady={vocabReady}
-                vocabStatuses={vocabStatuses}
-                minedKeys={minedKeys}
-                onSetVocabStatus={onSetVocabStatus}
-                onUpdateSettings={onUpdateSettings}
-                onMineVocab={(v: VocabEntryResult) =>
-                  onMineCard({
-                    kind: 'vocab',
-                    sourceKey: `vocab:${v.id}`,
-                    expression: v.headword,
-                    reading: v.reading,
-                    jlpt: v.jlpt,
-                    pitch: v.pitch,
-                    meaning: v.senses
-                      .slice(0, 2)
-                      .map((s) => s.glosses.slice(0, 3).join('; '))
-                      .join(' | '),
-                    sentenceJp: v.occurrences[0]?.sentenceText || v.examples[0]?.jp || '',
-                    extraExamples: v.examples
-                      .filter((e) => e.source === 'tatoeba')
-                      .slice(0, 3)
-                      .map((e) => ({ jp: e.jp, en: e.en })),
-                    bookTitle: epub?.title || book.title,
-                  })
-                }
-              />
-            )}
-            {sidebarTab === 'translate' && (
-              <TranslationTab
-                settings={settings}
-                paragraphs={pageParagraphs}
-                requestedPassage={requestedPassage}
-                onClearRequestedPassage={() => setRequestedPassage(null)}
-                onChangeTargetLang={(lang) => onUpdateSettings({ translationTargetLang: lang })}
-              />
-            )}
-          </div>
-        </MobileBottomSheet>
-      )}
-
-      {/* Floating Shift+Hover Popup (Desktop) OR Fushi One-Tap Lookup Bottom Sheet (Mobile) */}
-      {hoverPopup && isMobile ? (
-        <MobileBottomSheet
-          open={Boolean(hoverPopup)}
-          initialDetent="peek"
-          onClose={() => {
-            setHoverPopup(null);
-            lastScannedSliceRef.current = '';
-          }}
-          title={
-            <span className="popup-topbar-label">
-              <Sparkles size={14} />
-              <span>JMdict + Tatoeba + Pitch</span>
-            </span>
-          }
-        >
-          <HoverVocabPopup
-            asSheet
-            result={hoverPopup.result}
-            anchorRect={hoverPopup.anchorRect}
-            contextSentence={hoverPopup.contextSentence}
-            settings={settings}
-            vocabStatuses={vocabStatuses}
-            minedKeys={minedKeys}
-            onSetVocabStatus={onSetVocabStatus}
-            onMineHoverMatch={(m: HoverLookupMatch, sentence: string) =>
-              onMineCard({
-                kind: 'vocab',
-                sourceKey: `vocab:${m.id}`,
-                expression: m.headword,
-                reading: m.reading,
-                jlpt: m.jlpt,
-                pitch: m.pitch,
-                meaning: m.senses
-                  .slice(0, 2)
-                  .map((s) => s.glosses.slice(0, 3).join('; '))
-                  .join(' | '),
-                sentenceJp: sentence || m.examples[0]?.jp || '',
-                extraExamples: m.examples
-                  .filter((e) => e.source === 'tatoeba')
-                  .slice(0, 3)
-                  .map((e) => ({ jp: e.jp, en: e.en })),
-                bookTitle: epub?.title || book.title,
-              })
-            }
-            onOpenGrammar={(gKey) => {
-              setActiveGrammarKey(gKey);
-              setSidebarTab('grammar');
-              setHoverPopup(null);
-              setMobileAnalysisOpen(true);
-            }}
-            onTranslateSentence={handleTranslatePassage}
-            onClose={() => {
-              setHoverPopup(null);
-              lastScannedSliceRef.current = '';
-            }}
-            onMouseEnter={() => {}}
-            onMouseLeave={() => {}}
-          />
-        </MobileBottomSheet>
-      ) : hoverPopup ? (
+      {/* Floating Shift + Hover Yomitan-style Popup with Real Example Sentences */}
+      {hoverPopup && (
         <HoverVocabPopup
           result={hoverPopup.result}
           anchorRect={hoverPopup.anchorRect}
@@ -1340,7 +1062,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             pointerInPopupRef.current = false;
           }}
         />
-      ) : null}
+      )}
     </div>
   );
 };

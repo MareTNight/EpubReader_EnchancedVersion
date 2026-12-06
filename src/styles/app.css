@@ -3227,3 +3227,163 @@ mark.gr-mark.gr-active {
   padding-top: 10px;
   border-top: 1px solid var(--border);
 }
+
+
+/* ============================================================================
+   STOP AUDIO BUTTON & FLOATING MINI AUDIO CONTROL BAR
+   ============================================================================ */
+
+.audio-pill-btn.audio-playing-active,
+.btn.audio-playing-active,
+.icon-btn.audio-playing-active {
+  background: rgba(220, 38, 38, 0.16) !important;
+  border-color: rgba(220, 38, 38, 0.55) !important;
+  color: #dc2626 !important;
+  animation: audioStopPulse 1.3s ease-in-out infinite;
+}
+
+.audio-pill-btn.audio-loading-active,
+.btn.audio-loading-active {
+  opacity: 0.88;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+@keyframes audioStopPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(220, 38, 38, 0);
+  }
+}
+
+.audio-control-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(440px, calc(100vw - 24px));
+  padding: 8px 12px 8px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+  animation: audioBarSlideUp 0.18s ease-out;
+}
+
+@keyframes audioBarSlideUp {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 14px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.audio-bar-indicator {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.audio-eq-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 16px;
+}
+
+.audio-eq-bars span {
+  display: block;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: eqBounce 0.7s ease-in-out infinite alternate;
+}
+
+.audio-eq-bars span:nth-child(1) {
+  height: 7px;
+  animation-delay: 0s;
+}
+.audio-eq-bars span:nth-child(2) {
+  height: 15px;
+  animation-delay: 0.18s;
+}
+.audio-eq-bars span:nth-child(3) {
+  height: 10px;
+  animation-delay: 0.36s;
+}
+
+@keyframes eqBounce {
+  from {
+    transform: scaleY(0.35);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+.audio-bar-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.audio-bar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+.audio-bar-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audio-bar-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: none;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(220, 38, 38, 0.35);
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.audio-bar-stop-btn:hover {
+  background: #b91c1c;
+}
+
+.audio-bar-stop-btn:active {
+  transform: scale(0.95);
+}
