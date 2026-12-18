@@ -34,11 +34,35 @@ interface HoverVocabPopupProps {
 type ResizeDir = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
 const SIZE_STORAGE_KEY = 'ttsu_hover_popup_size_v1';
+const ZOOM_STORAGE_KEY = 'ttsu_hover_popup_zoom_v1';
 const DEFAULT_W = 460;
 const DEFAULT_H = 470;
 const MIN_W = 310;
 const MIN_H = 240;
+const MIN_ZOOM = 0.75;
+const MAX_ZOOM = 1.9;
 const MARGIN = 12;
+
+function loadSavedZoom(): number {
+  try {
+    const raw = localStorage.getItem(ZOOM_STORAGE_KEY);
+    if (raw) {
+      const z = Number(raw);
+      if (Number.isFinite(z)) return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+    }
+  } catch {
+    // ignore
+  }
+  return 1.0;
+}
+
+function saveZoom(z: number) {
+  try {
+    localStorage.setItem(ZOOM_STORAGE_KEY, String(Math.round(z * 100) / 100));
+  } catch {
+    // ignore
+  }
+}
 
 function loadSavedSize(): { width: number; height: number } {
   try {
@@ -128,9 +152,31 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
     const saved = loadSavedSize();
     return computeClampedRect(anchorRect, saved.width, saved.height);
   });
+  const [popupZoom, setPopupZoom] = useState<number>(() => loadSavedZoom());
   const [interacting, setInteracting] = useState(false);
+  const popupRef = useRef<HTMLDivElement | null>(null);
   const boxRef = useRef(box);
   boxRef.current = box;
+
+  // Native non-passive wheel listener for smooth Ctrl + Mouse Wheel zoom on the lookup popup!
+  useEffect(() => {
+    const el = popupRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.stopPropagation();
+      if (e.ctrlKey) {
+        e.preventDefault();
+        const step = e.deltaY < 0 ? 0.08 : -0.08;
+        setPopupZoom((prev) => {
+          const next = Math.round(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, prev + step)) * 100) / 100;
+          saveZoom(next);
+          return next;
+        });
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
 
   // Re-anchor smoothly when user scans a new word, keeping their preferred width/height!
   useEffect(() => {
@@ -249,6 +295,8 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
 
   const resetPopupSize = () => {
     saveSize(DEFAULT_W, DEFAULT_H);
+    saveZoom(1.0);
+    setPopupZoom(1.0);
     setBox(computeClampedRect(anchorRect, DEFAULT_W, DEFAULT_H));
   };
 
@@ -259,6 +307,7 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
 
   return (
     <div
+      ref={popupRef}
       className={`hover-vocab-popup ${interacting ? 'is-resizing' : ''}`}
       style={{
         left: `${box.left}px`,
@@ -267,7 +316,9 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
         height: `${box.height}px`,
       }}
       onMouseEnter={onMouseEnter}
-      onMouseLeave={onMouseLeave}
+      onMouseLeave={() => {
+        if (!interacting) onMouseLeave();
+      }}
       onClick={(e) => e.stopPropagation()}
     >
       {/* 8-Direction Resize Handles (4 edges + 4 corners like a native resizable tab/window) */}
@@ -300,6 +351,23 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
           <span>JMdict + Tatoeba + Pitch</span>
         </span>
         <div className="popup-topbar-actions">
+          {Math.round(popupZoom * 100) !== 100 && (
+            <button
+              type="button"
+              className="popup-zoom-pill"
+              onClick={() => {
+                setPopupZoom(1.0);
+                saveZoom(1.0);
+              }}
+              title={
+                isVi
+                  ? 'Ctrl + Cuộn chuột để phóng to/thu nhỏ • Bấm để về 100%'
+                  : 'Ctrl + Scroll to zoom • Click to reset 100%'
+              }
+            >
+              {Math.round(popupZoom * 100)}%
+            </button>
+          )}
           {contextSentence && (
             <button
               type="button"
@@ -325,7 +393,7 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
         </div>
       </div>
 
-      <div className="popup-scroll">
+      <div className="popup-scroll" style={{ zoom: popupZoom }}>
         {result.grammarHint && (
           <div className="popup-grammar-banner">
             <div className="popup-grammar-info">

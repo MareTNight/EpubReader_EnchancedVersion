@@ -12,6 +12,8 @@ export interface EpubChapter {
   href: string;
   title: string;
   bodyHtml: string;
+  charCount: number;
+  charOffsetStart: number;
 }
 
 export interface ParsedEpub {
@@ -22,6 +24,31 @@ export interface ParsedEpub {
   coverDataUrl: string | null;
   toc: EpubTocItem[];
   chapters: EpubChapter[];
+  totalChars: number;
+}
+
+const SKIP_COUNT_TAGS = new Set(['RT', 'RP', 'SCRIPT', 'STYLE', 'NOSCRIPT', 'SVG']);
+
+function countBodyCharacters(body: HTMLElement): number {
+  const walker = body.ownerDocument.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  let total = 0;
+  let node = walker.nextNode() as Text | null;
+  while (node) {
+    let skip = false;
+    let p: Node | null = node.parentNode;
+    while (p && p !== body) {
+      if (p.nodeType === Node.ELEMENT_NODE && SKIP_COUNT_TAGS.has((p as HTMLElement).tagName.toUpperCase())) {
+        skip = true;
+        break;
+      }
+      p = p.parentNode;
+    }
+    if (!skip && node.nodeValue) {
+      total += node.nodeValue.replace(/[\s\u3000\u200B-\u200D\uFEFF]+/g, '').length;
+    }
+    node = walker.nextNode() as Text | null;
+  }
+  return total;
 }
 
 function normalizePosix(p: string): string {
@@ -167,6 +194,7 @@ export async function parseEpubBuffer(buffer: ArrayBuffer): Promise<ParsedEpub> 
 
   const chapters: EpubChapter[] = [];
   const pathToChapterIdx = new Map<string, number>();
+  let cumulativeChars = 0;
 
   for (const idref of spineIds) {
     const item = manifest.get(idref);
@@ -217,6 +245,7 @@ export async function parseEpubBuffer(buffer: ArrayBuffer): Promise<ParsedEpub> 
 
     const chapterIdx = chapters.length;
     pathToChapterIdx.set(item.fullPath, chapterIdx);
+    const charCount = countBodyCharacters(body);
 
     chapters.push({
       index: chapterIdx,
@@ -224,7 +253,10 @@ export async function parseEpubBuffer(buffer: ArrayBuffer): Promise<ParsedEpub> 
       href: item.fullPath,
       title: heading,
       bodyHtml: body.innerHTML,
+      charCount,
+      charOffsetStart: cumulativeChars,
     });
+    cumulativeChars += charCount;
   }
 
   // Parse TOC (EPUB 3 nav.xhtml first, then EPUB 2 NCX)
@@ -290,5 +322,6 @@ export async function parseEpubBuffer(buffer: ArrayBuffer): Promise<ParsedEpub> 
     coverDataUrl,
     toc,
     chapters,
+    totalChars: cumulativeChars,
   };
 }

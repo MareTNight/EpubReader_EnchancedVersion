@@ -10,6 +10,8 @@ export interface ExtractedPageContent {
   charMap: CharDomPosition[];
   sentences: AnalyzePageSentenceInput[];
   paragraphs: string[];
+  /** Exact non-whitespace characters from the start of this chapter through the end of this visible page */
+  chapterCharsThroughPageEnd: number;
 }
 
 export interface HighlightSpanInput {
@@ -108,7 +110,12 @@ export function extractVisiblePageContent(
   const blockBreaks = new Set<number>();
 
   let lastBlock: Node | null = null;
+  let chapterCharsSoFar = 0;
+  let chapterCharsThroughPageEnd = 0;
   const range = document.createRange();
+
+  const isCountableChar = (ch: string) =>
+    !/[\s\u3000\u200B-\u200D\uFEFF]/.test(ch);
 
   let currentNode = walker.nextNode() as Text | null;
   while (currentNode) {
@@ -130,14 +137,17 @@ export function extractVisiblePageContent(
         if (allVisible) {
           for (let i = 0; i < text.length; i++) {
             const ch = text[i];
+            if (isCountableChar(ch)) chapterCharsSoFar++;
             if (ch === '\n' || ch === '\r' || ch === '\t') continue;
             chars.push(ch);
             charMap.push({ node: currentNode, offset: i });
           }
+          chapterCharsThroughPageEnd = chapterCharsSoFar;
         } else {
           // Partially visible text node straddling a page boundary: check characters in small chunks
           for (let i = 0; i < text.length; i++) {
             const ch = text[i];
+            if (isCountableChar(ch)) chapterCharsSoFar++;
             if (ch === '\n' || ch === '\r' || ch === '\t') continue;
             range.setStart(currentNode, i);
             range.setEnd(currentNode, i + 1);
@@ -145,8 +155,14 @@ export function extractVisiblePageContent(
             if (rectIntersectsViewport(r, vpRect, 2)) {
               chars.push(ch);
               charMap.push({ node: currentNode, offset: i });
+              chapterCharsThroughPageEnd = chapterCharsSoFar;
             }
           }
+        }
+      } else {
+        // Count non-visible characters before this page so cumulative offset stays 100% exact
+        for (let i = 0; i < text.length; i++) {
+          if (isCountableChar(text[i])) chapterCharsSoFar++;
         }
       }
     }
@@ -162,6 +178,7 @@ export function extractVisiblePageContent(
     charMap,
     sentences,
     paragraphs,
+    chapterCharsThroughPageEnd,
   };
 }
 

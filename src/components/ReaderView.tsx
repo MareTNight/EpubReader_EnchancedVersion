@@ -110,7 +110,18 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [chapterIndex, setChapterIndex] = useState(book.chapterIndex || 0);
   const [pageIndex, setPageIndex] = useState(book.pageInChapter || 0);
   const [totalPages, setTotalPages] = useState(1);
+  const [readCharsInBook, setReadCharsInBook] = useState(0);
   const [tocOpen, setTocOpen] = useState(false);
+
+  const [sidebarZoom, setSidebarZoom] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('ttsu_sidebar_zoom_v1'));
+      if (Number.isFinite(saved) && saved >= 0.8 && saved <= 1.6) return saved;
+    } catch {
+      // ignore
+    }
+    return 1.0;
+  });
 
   // Sidebar tabs: Grammar | Vocab | Translate EN
   const [sidebarTab, setSidebarTab] = useState<'grammar' | 'vocab' | 'translate'>('grammar');
@@ -139,6 +150,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [viewportSize, setViewportSize] = useState({ width: 800, height: 600 });
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
+  const sidebarContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const extractedRef = useRef<ExtractedPageContent | null>(null);
@@ -339,10 +352,34 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         return;
       }
 
+      const contentEl = contentRef.current;
+      const viewportEl = viewportRef.current;
+      if (!contentEl || !viewportEl) return;
+
+      const extracted = extractVisiblePageContent(
+        contentEl,
+        viewportEl,
+        activeClipLeftRef.current
+      );
+      extractedRef.current = extracted;
+      setPageParagraphs(extracted.paragraphs);
+
+      // Compute exact ttsu-style cumulative book character progress (e.g. 118 / 175276 0.07%)
       if (epub) {
+        const chOffset = currentChapter.charOffsetStart || 0;
+        const chChars =
+          extracted.chapterCharsThroughPageEnd > 0
+            ? extracted.chapterCharsThroughPageEnd
+            : Math.round(((clampedPage + 1) / Math.max(1, pages)) * (currentChapter.charCount || 0));
+        const totalChars = Math.max(0, epub.totalChars || 0);
+        const curChars = Math.min(totalChars, chOffset + chChars);
+        setReadCharsInBook(curChars);
+
         const totalCh = Math.max(1, epub.chapters.length);
-        const chapterFrac = (clampedPage + 1) / Math.max(1, pages);
-        const progressPercent = ((chapterIndex + chapterFrac) / totalCh) * 100;
+        const progressPercent =
+          totalChars > 0
+            ? (curChars / totalChars) * 100
+            : ((chapterIndex + (clampedPage + 1) / Math.max(1, pages)) / totalCh) * 100;
         window.desktopApi
           .updateBookProgress(book.id, {
             chapterIndex,
@@ -358,18 +395,6 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           })
           .catch(() => {});
       }
-
-      const contentEl = contentRef.current;
-      const viewportEl = viewportRef.current;
-      if (!contentEl || !viewportEl) return;
-
-      const extracted = extractVisiblePageContent(
-        contentEl,
-        viewportEl,
-        activeClipLeftRef.current
-      );
-      extractedRef.current = extracted;
-      setPageParagraphs(extracted.paragraphs);
 
       if (extracted.sentences.length === 0) {
         setAnalysis({
@@ -455,7 +480,14 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     (clientX: number, clientY: number) => {
       if (!settings.shiftHoverLookup || !vocabReady) return;
       const contentEl = contentRef.current;
+      const viewportEl = viewportRef.current;
       if (!contentEl) return;
+
+      // Never scan hidden next-page text sitting inside the clipped left margin
+      if (viewportEl && activeClipLeftRef.current > 0) {
+        const vpRect = viewportEl.getBoundingClientRect();
+        if (clientX < vpRect.left + activeClipLeftRef.current) return;
+      }
 
       const scan = scanTextAtPoint(clientX, clientY, contentEl, 24);
       if (!scan || !scan.textSlice) return;
@@ -601,9 +633,53 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     triggerHoverScan,
   ]);
 
+  // Ctrl + Mouse Wheel zoom on EPUB Reader Canvas (adjusts Japanese font size cleanly!)
+  const fontSizeRef = useRef(settings.fontSize);
+  fontSizeRef.current = settings.fontSize;
+
+  useEffect(() => {
+    const el = canvasWrapRef.current;
+    if (!el) return;
+    const onCanvasWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = e.deltaY < 0 ? 2 : -2;
+      const nextSize = Math.max(14, Math.min(44, fontSizeRef.current + delta));
+      if (nextSize !== fontSizeRef.current) {
+        onUpdateSettings({ fontSize: nextSize });
+      }
+    };
+    el.addEventListener('wheel', onCanvasWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onCanvasWheel);
+  }, [loadingBook, onUpdateSettings]);
+
+  // Ctrl + Mouse Wheel zoom on Analysis Sidebar (Grammar / Vocab / Translation)
+  useEffect(() => {
+    const el = sidebarContainerRef.current;
+    if (!el) return;
+    const onSidebarWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const step = e.deltaY < 0 ? 0.06 : -0.06;
+      setSidebarZoom((prev) => {
+        const next = Math.round(Math.max(0.8, Math.min(1.6, prev + step)) * 100) / 100;
+        try {
+          localStorage.setItem('ttsu_sidebar_zoom_v1', String(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    };
+    el.addEventListener('wheel', onSidebarWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onSidebarWheel);
+  }, [settings.sidebarOpen]);
+
   const wheelLockRef = useRef(0);
   const handleWheel = (e: React.WheelEvent) => {
-    if (pointerInPopupRef.current) return;
+    if (e.ctrlKey || pointerInPopupRef.current) return;
     const now = Date.now();
     if (now - wheelLockRef.current < 160) return;
     if (Math.abs(e.deltaY) < 10 && Math.abs(e.deltaX) < 10) return;
@@ -821,6 +897,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           ) : (
             <>
               <div
+                ref={canvasWrapRef}
                 className="reader-canvas-wrap"
                 onWheel={handleWheel}
                 onMouseMove={handleReaderMouseMove}
@@ -877,14 +954,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               </div>
 
               <footer className="reader-footer">
-                <div className="footer-info">
-                  <span>
-                    {t('chapterOf')} {chapterIndex + 1} / {epub?.chapters.length ?? 1}
-                  </span>
-                  <span className="dot">•</span>
-                  <span>
-                    {t('pageOf')} {pageIndex + 1} / {totalPages}
-                  </span>
+                <div className="footer-hint-left" title={t('shiftHoverHint')}>
+                  {settings.shiftHoverLookup ? 'Shift + Hover = Vocab • Ctrl + Scroll = Zoom' : currentChapter?.title}
                 </div>
 
                 <div className="footer-slider-wrap">
@@ -908,8 +979,15 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                   </button>
                 </div>
 
-                <div className="footer-chapter-title" title={t('shiftHoverHint')}>
-                  {settings.shiftHoverLookup ? 'Shift + Hover = Vocab' : currentChapter?.title}
+                <div
+                  className="footer-char-counter"
+                  title={`${t('chapterOf')} ${chapterIndex + 1} / ${epub?.chapters.length ?? 1} • ${t('pageOf')} ${pageIndex + 1} / ${totalPages}`}
+                >
+                  {(() => {
+                    const total = epub?.totalChars ?? 0;
+                    const pct = total > 0 ? ((readCharsInBook / total) * 100).toFixed(2) : '0.00';
+                    return `${readCharsInBook} / ${total} ${pct}%`;
+                  })()}
                 </div>
               </footer>
             </>
@@ -924,8 +1002,12 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               onMouseDown={startSidebarResize}
               title="Giữ chuột kéo để thay đổi độ rộng bảng phân tích"
             />
-            <div className="sidebar-container" style={{ width: `${settings.sidebarWidth}px` }}>
-              <div className="sidebar-shell">
+            <div
+              ref={sidebarContainerRef}
+              className="sidebar-container"
+              style={{ width: `${settings.sidebarWidth}px` }}
+            >
+              <div className="sidebar-shell" style={{ zoom: sidebarZoom }}>
                 <nav className="sidebar-mode-tabs">
                   <button
                     type="button"

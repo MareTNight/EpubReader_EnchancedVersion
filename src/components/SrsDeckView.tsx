@@ -1254,11 +1254,24 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
 
       {/* ======================== FULL DECK EDIT MODAL ======================== */}
       {editingDeck && (
-        <div className="modal-backdrop" onClick={() => setEditingDeck(null)}>
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            setEditingDeck(null);
+            setWeightsDraft('');
+          }}
+        >
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2>{isVi ? 'Chỉnh sửa Deck & Cấu hình FSRS-6 (Anki 25.07+)' : 'Edit Deck & FSRS-6 Settings'}</h2>
-              <button type="button" className="icon-btn" onClick={() => setEditingDeck(null)}>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => {
+                  setEditingDeck(null);
+                  setWeightsDraft('');
+                }}
+              >
                 ×
               </button>
             </div>
