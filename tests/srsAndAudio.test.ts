@@ -5,13 +5,17 @@ import { describe, it, expect } from 'vitest';
 import {
   computeRetrievability,
   createInitialSchedule,
+  DEFAULT_FSRS6_WEIGHTS,
   DEFAULT_FSRS_PARAMS,
   previewAllRatings,
   scheduleReview,
 } from '../electron/srs/fsrs';
 import { SrsStore } from '../electron/srs/srsStore';
+import { buildPitchAccentHtml, exportAnkiApkgBuffer } from '../electron/srs/apkgExporter';
 import { StudyStore } from '../electron/storage/studyStore';
 import { JapaneseAudioEngine } from '../electron/audio/ttsEngine';
+import JSZip from 'jszip';
+import initSqlJs from 'sql.js';
 
 describe('FSRS-5 Immersion SRS Engine & Japanese Neural Audio', () => {
   it('computes FSRS-5 stability, retrievability decay, intervals, and leech detection', () => {
@@ -219,5 +223,93 @@ describe('FSRS-5 Immersion SRS Engine & Japanese Neural Audio', () => {
 
     fs.rmSync(dirA, { recursive: true, force: true });
     fs.rmSync(dirB, { recursive: true, force: true });
+  });
+
+  it('supports FSRS-6 21-param weights, Undo/Bury, and exports a valid native .apkg Anki deck', async () => {
+    expect(DEFAULT_FSRS6_WEIGHTS.length).toBe(21);
+
+    const tmpDir = path.join(os.tmpdir(), `ttsu-apkg-test-${Date.now()}`);
+    const store = new SrsStore(tmpDir);
+    const deck = store.getDecks()[0];
+
+    const c1 = store.addCard({
+      deckId: deck.id,
+      kind: 'vocab',
+      sourceKey: 'vocab:777',
+      expression: '図書館',
+      reading: 'としょかん',
+      jlpt: 'N5',
+      pitch: [2],
+      meaning: 'library',
+      sentenceJp: '古い図書館には多くの人が集まっていた。',
+      sentenceVi: 'Rất nhiều người đã tụ tập tại thư viện cũ.',
+      sentenceEn: 'Many people had gathered at the old library.',
+      extraExamples: [{ jp: '図書館で本を借りる。', en: 'I borrow books at the library.' }],
+      bookTitle: '雨の日の図書館',
+    }).card;
+
+    const c2 = store.addCard({
+      deckId: deck.id,
+      kind: 'grammar',
+      sourceKey: 'grammar:にもかかわらず',
+      expression: 'にもかかわらず',
+      jlpt: 'N2',
+      meaning: 'despite; in spite of',
+      sentenceJp: '雨が降っているにもかかわらず、出かけた。',
+      sentenceVi: 'Mặc dù trời đang mưa nhưng vẫn ra ngoài.',
+      bookTitle: '雨の日の図書館',
+    }).card;
+
+    // Review -> Undo restores exact previous state & revlog
+    const rev = store.submitReview(c1.id, 4, 1200);
+    expect(rev?.card.schedule.state).toBe('review');
+    expect(store.canUndo()).toBe(true);
+    const undone = store.undoLastReview();
+    expect(undone?.schedule.state).toBe('new');
+    expect(store.getAnalytics(deck.id).reviewedToday).toBe(0);
+
+    // Bury removes card from today's due queue
+    expect(store.buryCard(c2.id)).toBe(true);
+    expect(store.getDueQueue(deck.id).some((q) => q.card.id === c2.id)).toBe(false);
+    expect(store.unburyAll(deck.id)).toBe(1);
+
+    // Pitch accent HTML check
+    const pitchHtml = buildPitchAccentHtml('としょかん', [2]);
+    expect(pitchHtml).toContain('pitch-nakadaka');
+    expect(pitchHtml).toContain('mora hi drop');
+
+    // Export real Anki .apkg and verify SQLite contents
+    const apkg = await exportAnkiApkgBuffer({
+      deck: store.getDecks()[0],
+      cards: store.getCards(deck.id),
+    });
+    expect(apkg.cardCount).toBe(2);
+    expect(apkg.buffer.byteLength).toBeGreaterThan(4000);
+
+    const zip = await JSZip.loadAsync(apkg.buffer);
+    expect(zip.file('collection.anki2')).not.toBeNull();
+    expect(zip.file('media')).not.toBeNull();
+
+    const dbBytes = await zip.file('collection.anki2')!.async('uint8array');
+    const SQL = await initSqlJs();
+    const db = new SQL.Database(dbBytes);
+    const notesRes = db.exec('SELECT flds, tags FROM notes ORDER BY id ASC');
+    const cardsRes = db.exec('SELECT COUNT(*) FROM cards');
+    expect(cardsRes[0].values[0][0]).toBe(2);
+    expect(notesRes[0].values.length).toBe(2);
+    const rows = notesRes[0].values.map((r) => ({ fields: String(r[0]), tags: String(r[1]) }));
+    const vocabRow = rows.find((r) => r.tags.includes('ttsu::vocab'));
+    const grammarRow = rows.find((r) => r.tags.includes('ttsu::grammar'));
+    expect(vocabRow).toBeDefined();
+    expect(grammarRow).toBeDefined();
+    expect(vocabRow!.fields).toContain('図書館');
+    expect(vocabRow!.fields).toContain('Rất nhiều người');
+    expect(vocabRow!.fields).toContain('pitch-nakadaka');
+    expect(vocabRow!.tags).toContain('jlpt::N5');
+    expect(grammarRow!.fields).toContain('cloze-blank');
+    expect(grammarRow!.tags).toContain('jlpt::N2');
+    db.close();
+
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 });

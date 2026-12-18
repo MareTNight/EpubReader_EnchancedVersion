@@ -1,5 +1,16 @@
-import React, { useMemo } from 'react';
-import { Bookmark, BookOpen, Check, Languages, PlusCircle, Sparkles, Star, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Bookmark,
+  BookOpen,
+  Check,
+  GripHorizontal,
+  Languages,
+  PlusCircle,
+  RotateCcw,
+  Sparkles,
+  Star,
+  X,
+} from 'lucide-react';
 import type { AppSettings, HoverLookupMatch, HoverLookupResult, StudyStatus } from '../types';
 import { useT } from '../i18n';
 import { SpeakButton } from './SpeakButton';
@@ -18,6 +29,68 @@ interface HoverVocabPopupProps {
   onClose: () => void;
   onMouseEnter: () => void;
   onMouseLeave: () => void;
+}
+
+type ResizeDir = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+const SIZE_STORAGE_KEY = 'ttsu_hover_popup_size_v1';
+const DEFAULT_W = 460;
+const DEFAULT_H = 470;
+const MIN_W = 310;
+const MIN_H = 240;
+const MARGIN = 12;
+
+function loadSavedSize(): { width: number; height: number } {
+  try {
+    const raw = localStorage.getItem(SIZE_STORAGE_KEY);
+    if (raw) {
+      const p = JSON.parse(raw) as { width?: number; height?: number };
+      if (typeof p.width === 'number' && typeof p.height === 'number') {
+        return {
+          width: Math.max(MIN_W, Math.min(960, p.width)),
+          height: Math.max(MIN_H, Math.min(860, p.height)),
+        };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { width: DEFAULT_W, height: DEFAULT_H };
+}
+
+function saveSize(width: number, height: number) {
+  try {
+    localStorage.setItem(SIZE_STORAGE_KEY, JSON.stringify({ width: Math.round(width), height: Math.round(height) }));
+  } catch {
+    // ignore
+  }
+}
+
+function computeClampedRect(anchorRect: DOMRect, prefW: number, prefH: number) {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const width = Math.max(MIN_W, Math.min(prefW, vw - MARGIN * 2));
+  const height = Math.max(MIN_H, Math.min(prefH, vh - MARGIN * 2));
+  const gap = 12;
+
+  let left = anchorRect.left;
+  if (left + width > vw - MARGIN) {
+    left = vw - width - MARGIN;
+  }
+  if (left < MARGIN) left = MARGIN;
+
+  let top = anchorRect.bottom + gap;
+  if (top + height > vh - MARGIN) {
+    const aboveTop = anchorRect.top - height - gap;
+    top = aboveTop >= MARGIN ? aboveTop : Math.max(MARGIN, vh - height - MARGIN);
+  }
+
+  return {
+    left: Math.round(left),
+    top: Math.round(top),
+    width: Math.round(width),
+    height: Math.round(height),
+  };
 }
 
 function highlightTermInSentence(sentence: string, term: string) {
@@ -49,31 +122,135 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
   onMouseLeave,
 }) => {
   const t = useT(settings.language);
+  const isVi = settings.language === 'vi';
 
-  const posStyle = useMemo<React.CSSProperties>(() => {
-    const popupW = 435;
-    const popupMaxH = 460;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    const gap = 12;
+  const [box, setBox] = useState(() => {
+    const saved = loadSavedSize();
+    return computeClampedRect(anchorRect, saved.width, saved.height);
+  });
+  const [interacting, setInteracting] = useState(false);
+  const boxRef = useRef(box);
+  boxRef.current = box;
 
-    let left = anchorRect.left;
-    if (left + popupW > vw - 16) left = Math.max(12, vw - popupW - 16);
-    if (left < 12) left = 12;
-
-    let top = anchorRect.bottom + gap;
-    if (top + popupMaxH > vh - 16) {
-      const aboveTop = anchorRect.top - popupMaxH - gap;
-      top = aboveTop > 12 ? aboveTop : Math.max(12, vh - popupMaxH - 16);
-    }
-
-    return {
-      left: `${Math.round(left)}px`,
-      top: `${Math.round(top)}px`,
-      width: `${popupW}px`,
-      maxHeight: `${popupMaxH}px`,
-    };
+  // Re-anchor smoothly when user scans a new word, keeping their preferred width/height!
+  useEffect(() => {
+    const saved = loadSavedSize();
+    setBox(computeClampedRect(anchorRect, saved.width, saved.height));
   }, [anchorRect]);
+
+  // Keep popup clamped if window resizes
+  useEffect(() => {
+    const onWinResize = () => {
+      setBox((prev) => {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const width = Math.max(MIN_W, Math.min(prev.width, vw - MARGIN * 2));
+        const height = Math.max(MIN_H, Math.min(prev.height, vh - MARGIN * 2));
+        const left = Math.max(MARGIN, Math.min(prev.left, vw - width - MARGIN));
+        const top = Math.max(MARGIN, Math.min(prev.top, vh - height - MARGIN));
+        return { left, top, width, height };
+      });
+    };
+    window.addEventListener('resize', onWinResize);
+    return () => window.removeEventListener('resize', onWinResize);
+  }, []);
+
+  const startDragMove = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = { ...boxRef.current };
+    setInteracting(true);
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'grabbing';
+
+    const onMove = (ev: MouseEvent) => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const left = Math.max(MARGIN, Math.min(vw - orig.width - MARGIN, orig.left + (ev.clientX - startX)));
+      const top = Math.max(MARGIN, Math.min(vh - orig.height - MARGIN, orig.top + (ev.clientY - startY)));
+      setBox({ ...orig, left: Math.round(left), top: Math.round(top) });
+    };
+
+    const onUp = () => {
+      setInteracting(false);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const startResize = (dir: ResizeDir) => (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = { ...boxRef.current };
+    setInteracting(true);
+    document.body.style.userSelect = 'none';
+
+    const onMove = (ev: MouseEvent) => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+
+      let { left, top, width, height } = orig;
+
+      if (dir.includes('e')) {
+        const maxW = Math.min(960, vw - left - MARGIN);
+        width = Math.max(MIN_W, Math.min(maxW, orig.width + dx));
+      }
+      if (dir.includes('s')) {
+        const maxH = Math.min(860, vh - top - MARGIN);
+        height = Math.max(MIN_H, Math.min(maxH, orig.height + dy));
+      }
+      if (dir.includes('w')) {
+        const rightEdge = orig.left + orig.width;
+        const nextLeft = Math.max(MARGIN, Math.min(rightEdge - MIN_W, orig.left + dx));
+        const nextW = Math.min(960, rightEdge - nextLeft);
+        left = rightEdge - nextW;
+        width = nextW;
+      }
+      if (dir.includes('n')) {
+        const bottomEdge = orig.top + orig.height;
+        const nextTop = Math.max(MARGIN, Math.min(bottomEdge - MIN_H, orig.top + dy));
+        const nextH = Math.min(860, bottomEdge - nextTop);
+        top = bottomEdge - nextH;
+        height = nextH;
+      }
+
+      const next = {
+        left: Math.round(left),
+        top: Math.round(top),
+        width: Math.round(width),
+        height: Math.round(height),
+      };
+      setBox(next);
+      saveSize(next.width, next.height);
+    };
+
+    const onUp = () => {
+      setInteracting(false);
+      document.body.style.userSelect = '';
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const resetPopupSize = () => {
+    saveSize(DEFAULT_W, DEFAULT_H);
+    setBox(computeClampedRect(anchorRect, DEFAULT_W, DEFAULT_H));
+  };
 
   const toggleStatus = (id: string, target: StudyStatus) => {
     const cur = vocabStatuses[id] || 'none';
@@ -82,14 +259,43 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
 
   return (
     <div
-      className="hover-vocab-popup"
-      style={posStyle}
+      className={`hover-vocab-popup ${interacting ? 'is-resizing' : ''}`}
+      style={{
+        left: `${box.left}px`,
+        top: `${box.top}px`,
+        width: `${box.width}px`,
+        height: `${box.height}px`,
+      }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="popup-topbar">
+      {/* 8-Direction Resize Handles (4 edges + 4 corners like a native resizable tab/window) */}
+      <div className="popup-resize-edge edge-n" onMouseDown={startResize('n')} />
+      <div className="popup-resize-edge edge-s" onMouseDown={startResize('s')} />
+      <div className="popup-resize-edge edge-e" onMouseDown={startResize('e')} />
+      <div className="popup-resize-edge edge-w" onMouseDown={startResize('w')} />
+      <div className="popup-resize-corner corner-nw" onMouseDown={startResize('nw')} />
+      <div className="popup-resize-corner corner-ne" onMouseDown={startResize('ne')} />
+      <div className="popup-resize-corner corner-sw" onMouseDown={startResize('sw')} />
+      <div
+        className="popup-resize-corner corner-se"
+        onMouseDown={startResize('se')}
+        onDoubleClick={resetPopupSize}
+        title={isVi ? 'Kéo góc để chỉnh kích thước (nhấp đúp đặt lại)' : 'Drag corner to resize (double-click to reset)'}
+      />
+
+      <div
+        className="popup-topbar popup-topbar-draggable"
+        onMouseDown={startDragMove}
+        title={
+          isVi
+            ? 'Giữ chuột kéo để di chuyển • Kéo cạnh/góc để mở rộng bảng tra'
+            : 'Drag header to move • Drag any edge/corner to resize'
+        }
+      >
         <span className="popup-topbar-label">
+          <GripHorizontal size={13} className="popup-drag-grip" />
           <Sparkles size={13} />
           <span>JMdict + Tatoeba + Pitch</span>
         </span>
@@ -105,6 +311,14 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
               <span>{(settings.translationTargetLang || 'vi').toUpperCase()}</span>
             </button>
           )}
+          <button
+            type="button"
+            className="popup-close-btn"
+            onClick={resetPopupSize}
+            title={isVi ? 'Đặt lại kích thước mặc định' : 'Reset popup size'}
+          >
+            <RotateCcw size={12} />
+          </button>
           <button type="button" className="popup-close-btn" onClick={onClose} title={t('close')}>
             <X size={14} />
           </button>
@@ -181,7 +395,7 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
                     type="button"
                     className={`mini-deck-btn ${isMined ? 'mined' : ''}`}
                     onClick={() => onMineHoverMatch(m, contextSentence)}
-                    title="Add to FSRS-5 Deck"
+                    title="Add to FSRS-6 Deck"
                   >
                     <PlusCircle size={12} />
                     <span>{isMined ? '✓' : 'Deck'}</span>

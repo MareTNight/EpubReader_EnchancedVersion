@@ -117,11 +117,20 @@ function startOfToday(now = Date.now()): number {
   return d.getTime();
 }
 
+interface UndoReviewEntry {
+  cardId: string;
+  prevSchedule: FsrsCardSchedule;
+  prevMode: SrsCardMode;
+  reviewedAt: number;
+  buriedSiblings: Array<{ cardId: string; prevBuriedUntil: number | null }>;
+}
+
 export class SrsStore {
   private readonly dbPath: string;
   private decks: SrsDeck[] = [];
   private cards: SrsCard[] = [];
   private logs: SrsReviewLog[] = [];
+  private undoStack: UndoReviewEntry[] = [];
 
   constructor(userDataDir: string) {
     fs.mkdirSync(userDataDir, { recursive: true });
@@ -239,6 +248,9 @@ export class SrsStore {
       desiredRetention?: number;
       leechThreshold?: number;
       maximumInterval?: number;
+      weights?: number[];
+      learningStepsMin?: number[];
+      relearningStepsMin?: number[];
     }
   ): SrsDeck | null {
     const idx = this.decks.findIndex((d) => d.id === deckId);
@@ -252,9 +264,20 @@ export class SrsStore {
       ...(patch.dailyReviewLimit !== undefined ? { dailyReviewLimit: patch.dailyReviewLimit } : {}),
       params: {
         ...cur.params,
-        ...(patch.desiredRetention !== undefined ? { desiredRetention: patch.desiredRetention } : {}),
+        ...(patch.desiredRetention !== undefined
+          ? { desiredRetention: Math.max(0.7, Math.min(0.99, patch.desiredRetention)) }
+          : {}),
         ...(patch.leechThreshold !== undefined ? { leechThreshold: patch.leechThreshold } : {}),
         ...(patch.maximumInterval !== undefined ? { maximumInterval: patch.maximumInterval } : {}),
+        ...(Array.isArray(patch.weights) && patch.weights.length === 21
+          ? { weights: [...patch.weights] }
+          : {}),
+        ...(Array.isArray(patch.learningStepsMin) && patch.learningStepsMin.length > 0
+          ? { learningStepsMin: patch.learningStepsMin }
+          : {}),
+        ...(Array.isArray(patch.relearningStepsMin) && patch.relearningStepsMin.length > 0
+          ? { relearningStepsMin: patch.relearningStepsMin }
+          : {}),
       },
     };
     this.decks[idx] = updated;
@@ -478,7 +501,8 @@ export class SrsStore {
       .filter(
         (c) =>
           (c.schedule.state === 'learning' || c.schedule.state === 'relearning') &&
-          c.schedule.due <= now + 15 * 60_000
+          c.schedule.due <= now + 15 * 60_000 &&
+          (!c.schedule.buriedUntil || c.schedule.buriedUntil <= todayStart)
       )
       .sort((a, b) => a.schedule.due - b.schedule.due);
 
@@ -490,16 +514,21 @@ export class SrsStore {
           c.schedule.due <= now &&
           (!c.schedule.buriedUntil || c.schedule.buriedUntil <= todayStart)
       )
-      // FSRS superpower: prioritize cards with lowest Retrievability R (closest to forgetting!)
+      // FSRS-6 superpower: prioritize cards with lowest Retrievability R (closest to forgetting!)
       .sort(
         (a, b) =>
-          computeRetrievability(a.schedule, now) - computeRetrievability(b.schedule, now)
+          computeRetrievability(a.schedule, now, params) -
+          computeRetrievability(b.schedule, now, params)
       )
       .slice(0, remainingReviewQuota);
 
     const remainingNewQuota = Math.max(0, (targetDeck?.dailyNewLimit ?? 20) - introducedToday);
     const news = pool
-      .filter((c) => c.schedule.state === 'new')
+      .filter(
+        (c) =>
+          c.schedule.state === 'new' &&
+          (!c.schedule.buriedUntil || c.schedule.buriedUntil <= todayStart)
+      )
       .sort((a, b) => a.createdAt - b.createdAt)
       .slice(0, remainingNewQuota);
 
@@ -510,7 +539,7 @@ export class SrsStore {
       return {
         card,
         previews: previewAllRatings(card.schedule, deckParams, now),
-        retrievability: Math.round(computeRetrievability(card.schedule, now) * 100),
+        retrievability: Math.round(computeRetrievability(card.schedule, now, deckParams) * 100),
       };
     });
   }
@@ -527,8 +556,10 @@ export class SrsStore {
     const deck = this.decks.find((d) => d.id === card.deckId);
     const params = deck?.params || DEFAULT_FSRS_PARAMS;
 
+    const prevScheduleSnapshot: FsrsCardSchedule = { ...card.schedule };
+    const prevModeSnapshot: SrsCardMode = card.mode;
     const prevState = card.schedule.state;
-    const prevR = computeRetrievability(card.schedule, now);
+    const prevR = computeRetrievability(card.schedule, now, params);
     const outcome = scheduleReview(card.schedule, rating, params, now, false);
 
     // Auto-switch Leech cards to Cloze mode if they have a real sentence to boost active recall!
@@ -545,6 +576,7 @@ export class SrsStore {
     this.cards[idx] = updated;
 
     // Sibling burying: bury other cards from the exact same book sentence until tomorrow
+    const buriedSiblings: Array<{ cardId: string; prevBuriedUntil: number | null }> = [];
     if (card.sentenceJp && card.sentenceJp.length > 8) {
       const tomorrowStart = startOfToday(now) + 86_400_000;
       for (const other of this.cards) {
@@ -554,10 +586,20 @@ export class SrsStore {
           other.sentenceJp === card.sentenceJp &&
           other.schedule.state === 'review'
         ) {
+          buriedSiblings.push({ cardId: other.id, prevBuriedUntil: other.schedule.buriedUntil });
           other.schedule.buriedUntil = tomorrowStart;
         }
       }
     }
+
+    this.undoStack.push({
+      cardId: card.id,
+      prevSchedule: prevScheduleSnapshot,
+      prevMode: prevModeSnapshot,
+      reviewedAt: now,
+      buriedSiblings,
+    });
+    if (this.undoStack.length > 25) this.undoStack.shift();
 
     this.logs.push({
       cardId: card.id,
@@ -574,6 +616,62 @@ export class SrsStore {
 
     this.save();
     return { card: updated, intervalLabel: outcome.intervalLabel };
+  }
+
+  /** Anki-style Undo (Ctrl+Z): restores the exact previous FSRS-6 schedule & removes revlog */
+  undoLastReview(): SrsCard | null {
+    const entry = this.undoStack.pop();
+    if (!entry) return null;
+    const idx = this.cards.findIndex((c) => c.id === entry.cardId);
+    if (idx === -1) return null;
+
+    const restored: SrsCard = {
+      ...this.cards[idx],
+      mode: entry.prevMode,
+      schedule: { ...entry.prevSchedule },
+    };
+    this.cards[idx] = restored;
+
+    for (const sib of entry.buriedSiblings) {
+      const other = this.cards.find((c) => c.id === sib.cardId);
+      if (other) other.schedule.buriedUntil = sib.prevBuriedUntil;
+    }
+
+    // Remove the matching revlog entry
+    for (let i = this.logs.length - 1; i >= 0; i--) {
+      if (this.logs[i].cardId === entry.cardId && this.logs[i].reviewedAt === entry.reviewedAt) {
+        this.logs.splice(i, 1);
+        break;
+      }
+    }
+
+    this.save();
+    return restored;
+  }
+
+  canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  /** Anki-style Bury Card (B key): skips card until tomorrow midnight without penalizing FSRS stability */
+  buryCard(cardId: string, now = Date.now()): boolean {
+    const card = this.cards.find((c) => c.id === cardId);
+    if (!card) return false;
+    card.schedule.buriedUntil = startOfToday(now) + 86_400_000;
+    this.save();
+    return true;
+  }
+
+  unburyAll(deckId?: string): number {
+    let count = 0;
+    for (const c of this.cards) {
+      if ((!deckId || c.deckId === deckId) && c.schedule.buriedUntil) {
+        c.schedule.buriedUntil = null;
+        count++;
+      }
+    }
+    if (count > 0) this.save();
+    return count;
   }
 
   getAnalytics(deckId?: string, now = Date.now()): RetentionAnalytics {
@@ -795,26 +893,41 @@ export class SrsStore {
     return { addedDecks, addedCards, updatedCards, addedLogs };
   }
 
-  /** Exports Anki-ready TSV (importable directly into Anki Desktop!) */
+  /** Exports Anki-ready TSV (importable directly into Anki Desktop with VI+EN+Examples!) */
   exportAnkiTsv(deckId?: string): string {
     const cards = this.getCards(deckId);
     const esc = (s: string) => s.replace(/\t/g, ' ').replace(/\r?\n/g, '<br>');
     const lines = [
       '#separator:tab',
       '#html:true',
-      '#columns:Expression\tReading\tMeaning\tSentenceJP\tSentenceEN\tJLPT\tPitch\tTags',
+      '#columns:Expression\tReading\tMeaning\tSentenceJP\tSentenceVI\tSentenceEN\tExtraExamples\tJLPT\tPitch\tBook\tNotes\tTags',
     ];
     for (const c of cards) {
+      const exHtml = c.extraExamples
+        .slice(0, 3)
+        .map((e) => `${e.jp}${e.en ? ` — <i>${e.en}</i>` : ''}`)
+        .join('<br>');
+      const richTags = Array.from(
+        new Set([
+          ...c.tags,
+          `ttsu::${c.kind}`,
+          c.jlpt !== 'other' ? `jlpt::${c.jlpt}` : '',
+        ].filter(Boolean))
+      );
       lines.push(
         [
           esc(c.expression),
           esc(c.reading),
           esc(c.meaning),
           esc(c.sentenceJp),
-          esc(c.sentenceEn),
+          esc(c.sentenceVi || ''),
+          esc(c.sentenceEn || ''),
+          esc(exHtml),
           c.jlpt,
           c.pitch.join(','),
-          c.tags.join(' '),
+          esc(c.bookTitle || ''),
+          esc(c.notes || ''),
+          richTags.join(' '),
         ].join('\t')
       );
     }

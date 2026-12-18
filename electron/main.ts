@@ -9,6 +9,7 @@ import { StudyStore, type StudyStatus } from './storage/studyStore';
 import { ParagraphTranslator, type TranslationTargetLang } from './translation/translator';
 import { JapaneseAudioEngine } from './audio/ttsEngine';
 import { SrsStore } from './srs/srsStore';
+import { exportAnkiApkgBuffer } from './srs/apkgExporter';
 import type { Rating } from './srs/fsrs';
 
 protocol.registerSchemesAsPrivileged([
@@ -434,7 +435,34 @@ function registerIpcHandlers(): void {
   ipcMain.handle('srs:submitReview', (_e, cardId: string, rating: Rating, durationMs?: number) =>
     srsStore.submitReview(cardId, rating, durationMs || 0)
   );
+  ipcMain.handle('srs:undoReview', () => srsStore.undoLastReview());
+  ipcMain.handle('srs:buryCard', (_e, cardId: string) => srsStore.buryCard(cardId));
+  ipcMain.handle('srs:unburyAll', (_e, deckId?: string) => srsStore.unburyAll(deckId));
   ipcMain.handle('srs:getAnalytics', (_e, deckId?: string) => srsStore.getAnalytics(deckId));
+
+  ipcMain.handle('srs:exportApkg', async (_e, deckId?: string) => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const decks = srsStore.getDecks();
+    const targetDeck = (deckId ? decks.find((d) => d.id === deckId) : decks[0]) || decks[0];
+    const safeName = (targetDeck?.name || 'ttsu-immersion-deck')
+      .replace(/[\\/:*?"<>|]+/g, '-')
+      .trim();
+    const res = await dialog.showSaveDialog(win!, {
+      title: 'Export Native Anki Deck Package (.apkg)',
+      defaultPath: `${safeName}.apkg`,
+      filters: [{ name: 'Anki Deck Package (.apkg)', extensions: ['apkg'] }],
+    });
+    if (res.canceled || !res.filePath) return null;
+    const cards = srsStore.getCards(deckId);
+    const audioCacheDir = path.join(app.getPath('userData'), 'audio-cache');
+    const out = await exportAnkiApkgBuffer({
+      deck: targetDeck,
+      cards,
+      audioCacheDir,
+    });
+    fs.writeFileSync(res.filePath, out.buffer);
+    return { filePath: res.filePath, cardCount: out.cardCount, mediaCount: out.mediaCount };
+  });
 
   ipcMain.handle('srs:exportAnki', async (_e, deckId?: string) => {
     const win = mainWindow ?? BrowserWindow.getFocusedWindow();

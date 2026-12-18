@@ -34,6 +34,7 @@ import type {
 } from '../types';
 import { useT } from '../i18n';
 import { parseEpubBuffer, type ParsedEpub } from '../epub/epubParser';
+import { computeVerticalPages } from '../epub/verticalPaginator';
 import {
   applyHighlights,
   clearHighlights,
@@ -141,9 +142,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const extractedRef = useRef<ExtractedPageContent | null>(null);
+  const activeClipLeftRef = useRef(0);
   const analyzeSeqRef = useRef(0);
   const pendingLastPageRef = useRef(false);
   const resizingRef = useRef(false);
+  const [sidebarResizing, setSidebarResizing] = useState(false);
 
   // Shift+Hover tracking refs
   const lastMouseRef = useRef<{ x: number; y: number; inside: boolean }>({ x: 0, y: 0, inside: false });
@@ -211,9 +214,29 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     (targetPage: number) => {
       const scroller = scrollerRef.current;
       const contentEl = contentRef.current;
-      if (!scroller || !contentEl) return { clampedPage: 0, pages: 1 };
+      if (!scroller || !contentEl) return { clampedPage: 0, pages: 1, clipLeftPx: 0 };
 
       clearHighlights(contentEl);
+
+      if (settings.writingMode === 'vertical') {
+        const slices = computeVerticalPages(scroller, contentEl);
+        const pages = Math.max(1, slices.length);
+        const clampedPage = pendingLastPageRef.current
+          ? pages - 1
+          : Math.max(0, Math.min(targetPage, pages - 1));
+        pendingLastPageRef.current = false;
+
+        const slice = slices[clampedPage] || { scrollOffset: 0, clipLeftPx: 0, visibleWidth: scroller.clientWidth };
+        scroller.scrollLeft = -slice.scrollOffset;
+        scroller.style.clipPath =
+          slice.clipLeftPx > 0 ? `inset(0 0 0 ${slice.clipLeftPx}px)` : '';
+        activeClipLeftRef.current = slice.clipLeftPx;
+
+        return { clampedPage, pages, clipLeftPx: slice.clipLeftPx };
+      }
+
+      scroller.style.clipPath = '';
+      activeClipLeftRef.current = 0;
       const w = Math.max(1, scroller.clientWidth);
       const sw = scroller.scrollWidth;
       const pages = Math.max(1, Math.round(sw / w));
@@ -222,13 +245,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         : Math.max(0, Math.min(targetPage, pages - 1));
       pendingLastPageRef.current = false;
 
-      if (settings.writingMode === 'vertical') {
-        scroller.scrollLeft = -clampedPage * w;
-      } else {
-        scroller.scrollLeft = clampedPage * w;
-      }
-
-      return { clampedPage, pages };
+      scroller.scrollLeft = clampedPage * w;
+      return { clampedPage, pages, clipLeftPx: 0 };
     },
     [settings.writingMode]
   );
@@ -289,7 +307,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
       const viewportEl = viewportRef.current;
       if (!viewportEl) return;
-      const freshExtracted = extractVisiblePageContent(contentEl, viewportEl);
+      const freshExtracted = extractVisiblePageContent(
+        contentEl,
+        viewportEl,
+        activeClipLeftRef.current
+      );
       extractedRef.current = freshExtracted;
       applyHighlights(freshExtracted.charMap, spans);
     },
@@ -341,7 +363,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       const viewportEl = viewportRef.current;
       if (!contentEl || !viewportEl) return;
 
-      const extracted = extractVisiblePageContent(contentEl, viewportEl);
+      const extracted = extractVisiblePageContent(
+        contentEl,
+        viewportEl,
+        activeClipLeftRef.current
+      );
       extractedRef.current = extracted;
       setPageParagraphs(extracted.paragraphs);
 
@@ -605,13 +631,20 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const startSidebarResize = (e: React.MouseEvent) => {
     e.preventDefault();
     resizingRef.current = true;
+    setSidebarResizing(true);
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
     const onMove = (ev: MouseEvent) => {
       if (!resizingRef.current) return;
-      const newWidth = Math.max(320, Math.min(760, window.innerWidth - ev.clientX));
+      const maxW = Math.max(380, Math.min(920, window.innerWidth - 320));
+      const newWidth = Math.max(280, Math.min(maxW, window.innerWidth - ev.clientX));
       onUpdateSettings({ sidebarWidth: newWidth });
     };
     const onUp = () => {
       resizingRef.current = false;
+      setSidebarResizing(false);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
@@ -886,7 +919,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         {/* Resizable Split Handle & Multi-Tab Analysis Sidebar */}
         {settings.sidebarOpen && (
           <>
-            <div className="split-resizer" onMouseDown={startSidebarResize} />
+            <div
+              className={`split-resizer ${sidebarResizing ? 'resizing' : ''}`}
+              onMouseDown={startSidebarResize}
+              title="Giữ chuột kéo để thay đổi độ rộng bảng phân tích"
+            />
             <div className="sidebar-container" style={{ width: `${settings.sidebarWidth}px` }}>
               <div className="sidebar-shell">
                 <nav className="sidebar-mode-tabs">

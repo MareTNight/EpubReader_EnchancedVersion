@@ -73,8 +73,12 @@ const desktopApi = {
     ipcRenderer.invoke('srs:getDueQueue', deckId, cramMode),
   srsSubmitReview: (cardId: string, rating: number, durationMs?: number) =>
     ipcRenderer.invoke('srs:submitReview', cardId, rating, durationMs),
+  srsUndoReview: () => ipcRenderer.invoke('srs:undoReview'),
+  srsBuryCard: (cardId: string) => ipcRenderer.invoke('srs:buryCard', cardId),
+  srsUnburyAll: (deckId?: string) => ipcRenderer.invoke('srs:unburyAll', deckId),
   srsGetAnalytics: (deckId?: string) => ipcRenderer.invoke('srs:getAnalytics', deckId),
   srsExportAnkiDialog: (deckId?: string) => ipcRenderer.invoke('srs:exportAnki', deckId),
+  srsExportApkgDialog: (deckId?: string) => ipcRenderer.invoke('srs:exportApkg', deckId),
 
   // Cross-Device JSON Sync Backup / Restore
   exportBackupJson: () => ipcRenderer.invoke('sync:exportBackupJson'),

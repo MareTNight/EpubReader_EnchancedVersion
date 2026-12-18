@@ -830,14 +830,33 @@ mark.gr-mark.gr-active {
    ============================================================================ */
 
 .split-resizer {
-  width: 5px;
+  position: relative;
+  width: 7px;
   cursor: col-resize;
   background: var(--border);
   transition: background 0.15s;
   flex-shrink: 0;
 }
-.split-resizer:hover {
+.split-resizer::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 3px;
+  height: 36px;
+  border-radius: 99px;
+  background: var(--border-strong);
+  transition: background 0.15s, height 0.15s;
+}
+.split-resizer:hover,
+.split-resizer.resizing {
+  background: var(--accent-soft);
+}
+.split-resizer:hover::after,
+.split-resizer.resizing::after {
   background: var(--accent);
+  height: 54px;
 }
 
 .sidebar-container {
@@ -1887,15 +1906,109 @@ mark.gr-mark.gr-active {
 
 .hover-vocab-popup {
   position: fixed;
-  z-index: 55;
+  z-index: 120;
   background: var(--bg-elevated);
   border: 1.5px solid var(--accent);
   border-radius: 12px;
-  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.32);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   color: var(--text);
+  min-width: 310px;
+  min-height: 240px;
+}
+.hover-vocab-popup.is-resizing {
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.42), 0 0 0 2px var(--accent-soft);
+}
+.popup-topbar-draggable {
+  cursor: grab;
+  user-select: none;
+}
+.popup-topbar-draggable:active {
+  cursor: grabbing;
+}
+.popup-drag-grip {
+  opacity: 0.65;
+}
+.popup-resize-edge {
+  position: absolute;
+  z-index: 4;
+}
+.popup-resize-edge.edge-n {
+  top: 0;
+  left: 10px;
+  right: 10px;
+  height: 6px;
+  cursor: ns-resize;
+}
+.popup-resize-edge.edge-s {
+  bottom: 0;
+  left: 10px;
+  right: 10px;
+  height: 6px;
+  cursor: ns-resize;
+}
+.popup-resize-edge.edge-e {
+  top: 10px;
+  bottom: 10px;
+  right: 0;
+  width: 7px;
+  cursor: ew-resize;
+}
+.popup-resize-edge.edge-w {
+  top: 10px;
+  bottom: 10px;
+  left: 0;
+  width: 7px;
+  cursor: ew-resize;
+}
+.popup-resize-corner {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  z-index: 5;
+}
+.popup-resize-corner.corner-nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+.popup-resize-corner.corner-ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+.popup-resize-corner.corner-sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+.popup-resize-corner.corner-se {
+  bottom: 0;
+  right: 0;
+  cursor: nwse-resize;
+}
+.popup-resize-corner.corner-se::after {
+  content: '';
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--accent);
+  border-bottom: 2px solid var(--accent);
+  border-bottom-right-radius: 2px;
+  opacity: 0.72;
+}
+.popup-entry-head {
+  flex-wrap: wrap;
+}
+.popup-example-jp,
+.popup-example-en,
+.popup-senses li {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .popup-topbar {

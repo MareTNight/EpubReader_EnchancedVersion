@@ -8,9 +8,11 @@ import {
   CheckSquare,
   Download,
   Edit3,
+  EyeOff,
   Flame,
   FolderInput,
   Layers,
+  Package,
   PauseCircle,
   Play,
   Plus,
@@ -20,6 +22,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Undo2,
 } from 'lucide-react';
 import type {
   AppSettings,
@@ -92,7 +95,9 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
   // Deck creation & full editing modal
   const [newDeckName, setNewDeckName] = useState('');
   const [editingDeck, setEditingDeck] = useState<SrsDeckSummary | null>(null);
+  const [weightsDraft, setWeightsDraft] = useState<string>('');
   const [exportMsg, setExportMsg] = useState<string | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
 
   // Card editing & bulk selection/permanent deletion
   const [editingCard, setEditingCard] = useState<SrsCard | null>(null);
@@ -182,6 +187,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
       }
 
       setSessionDoneCount((c) => c + 1);
+      setCanUndo(true);
       setRevealed(false);
       cardStartRef.current = Date.now();
 
@@ -197,11 +203,40 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
     [currentItem, cramMode, selectedDeckId, isVi, onCompanionReact, refreshData, onCardsChanged]
   );
 
+  const handleUndoReview = useCallback(async () => {
+    const restored = await window.desktopApi.srsUndoReview();
+    if (!restored) {
+      setCanUndo(false);
+      return;
+    }
+    setRevealed(false);
+    setSessionDoneCount((c) => Math.max(0, c - 1));
+    const refreshedQueue = await window.desktopApi.srsGetDueQueue(selectedDeckId, cramMode);
+    setQueue(refreshedQueue);
+    await refreshData(selectedDeckId);
+    onCardsChanged();
+  }, [selectedDeckId, cramMode, refreshData, onCardsChanged]);
+
+  const handleBuryCurrent = useCallback(async () => {
+    if (!currentItem) return;
+    await window.desktopApi.srsBuryCard(currentItem.card.id);
+    setRevealed(false);
+    setQueue((prev) => prev.slice(1));
+    await refreshData(selectedDeckId);
+    onCardsChanged();
+  }, [currentItem, selectedDeckId, refreshData, onCardsChanged]);
+
   // Keyboard shortcuts during Review
   useEffect(() => {
-    if (subView !== 'review' || !currentItem || editingCard) return;
+    if (subView !== 'review' || editingCard) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        handleUndoReview().catch(() => {});
+        return;
+      }
+      if (!currentItem) return;
       if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
         if (!revealed) setRevealed(true);
@@ -209,6 +244,9 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
       } else if (revealed && (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4')) {
         e.preventDefault();
         handleRate(Number(e.key) as SrsRating);
+      } else if (e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        handleBuryCurrent().catch(() => {});
       } else if (e.key.toLowerCase() === 'r') {
         const text = currentItem.card.sentenceJp || currentItem.card.expression;
         toggleJapaneseAudio(text, { reading: currentItem.card.reading });
@@ -218,7 +256,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [subView, currentItem, revealed, editingCard, handleRate]);
+  }, [subView, currentItem, revealed, editingCard, handleRate, handleUndoReview, handleBuryCurrent]);
 
   const handleCreateDeck = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -234,6 +272,29 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
     const out = await window.desktopApi.srsExportAnkiDialog(selectedDeckId);
     if (out) {
       setExportMsg(isVi ? `Đã xuất file Anki TSV tại: ${out}` : `Exported Anki TSV to: ${out}`);
+    }
+  };
+
+  const handleExportApkg = async () => {
+    try {
+      const out = await window.desktopApi.srsExportApkgDialog(selectedDeckId);
+      if (out) {
+        setExportMsg(
+          isVi
+            ? `Đã xuất Deck Anki chuẩn (.apkg) gồm ${out.cardCount} thẻ${
+                out.mediaCount > 0 ? ` + ${out.mediaCount} file âm thanh` : ''
+              } tại: ${out.filePath} (Nhấp đúp để mở thẳng trong Anki!)`
+            : `Exported native Anki Deck (.apkg) with ${out.cardCount} cards${
+                out.mediaCount > 0 ? ` + ${out.mediaCount} audio clips` : ''
+              } to: ${out.filePath}`
+        );
+      }
+    } catch (err) {
+      setExportMsg(
+        isVi
+          ? `Lỗi xuất .apkg: ${err instanceof Error ? err.message : String(err)}`
+          : `APKG export error: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
   };
 
@@ -349,7 +410,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
           </button>
           <div className="srs-brand-title">
             <Brain size={18} />
-            <span>FSRS-5 Immersion SRS Deck</span>
+            <span>FSRS-6 Immersion SRS Deck</span>
           </div>
         </div>
 
@@ -389,9 +450,22 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
         </nav>
 
         <div className="topbar-right">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={handleExportApkg}
+            title={
+              isVi
+                ? 'Xuất file .apkg chuẩn Anki Desktop/AnkiDroid kèm mẫu thẻ tối ưu nhớ lâu + Pitch Accent + Audio'
+                : 'Export native .apkg Anki package with retention-optimized templates, pitch accent & audio'
+            }
+          >
+            <Package size={14} />
+            <span>{isVi ? 'Xuất Anki (.apkg)' : 'Export Anki (.apkg)'}</span>
+          </button>
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportAnki}>
             <Download size={14} />
-            <span>{isVi ? 'Xuất Anki TSV' : 'Export Anki TSV'}</span>
+            <span>TSV</span>
           </button>
         </div>
       </header>
@@ -634,6 +708,24 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                         <AlertTriangle size={12} /> Leech ({currentItem.card.schedule.lapses})
                       </span>
                     )}
+                    {canUndo && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title={isVi ? 'Hoàn tác lượt ôn vừa rồi (Ctrl+Z)' : 'Undo last review (Ctrl+Z)'}
+                        onClick={handleUndoReview}
+                      >
+                        <Undo2 size={14} />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title={isVi ? 'Ẩn thẻ đến ngày mai — Bury (B)' : 'Bury card until tomorrow (B)'}
+                      onClick={handleBuryCurrent}
+                    >
+                      <EyeOff size={14} />
+                    </button>
                     <button
                       type="button"
                       className="icon-btn"
@@ -1165,7 +1257,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
         <div className="modal-backdrop" onClick={() => setEditingDeck(null)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>{isVi ? 'Chỉnh sửa Deck & Cấu hình FSRS-5' : 'Edit Deck & FSRS-5 Settings'}</h2>
+              <h2>{isVi ? 'Chỉnh sửa Deck & Cấu hình FSRS-6 (Anki 25.07+)' : 'Edit Deck & FSRS-6 Settings'}</h2>
               <button type="button" className="icon-btn" onClick={() => setEditingDeck(null)}>
                 ×
               </button>
@@ -1193,13 +1285,13 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
 
               <div className="setting-row">
                 <label>
-                  {isVi ? 'Mục tiêu Retention (FSRS-5)' : 'Desired Retention (FSRS-5)'}:{' '}
+                  {isVi ? 'Mục tiêu Retention (FSRS-6)' : 'Desired Retention (FSRS-6)'}:{' '}
                   <strong>{Math.round(editingDeck.params.desiredRetention * 100)}%</strong>
                 </label>
                 <input
                   type="range"
-                  min={0.8}
-                  max={0.97}
+                  min={0.7}
+                  max={0.99}
                   step={0.01}
                   value={editingDeck.params.desiredRetention}
                   onChange={(e) =>
@@ -1265,10 +1357,36 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                 />
               </div>
 
+              <div className="setting-row">
+                <label>
+                  {isVi
+                    ? '21 tham số FSRS-6 (tùy chọn — có thể dán trực tiếp từ Anki Deck Options)'
+                    : 'FSRS-6 21 Parameters (optional — paste directly from Anki Deck Options)'}
+                </label>
+                <textarea
+                  rows={2}
+                  className="select-input"
+                  placeholder="0.212, 1.2931, 2.3065, 8.2956, ..."
+                  value={
+                    weightsDraft ||
+                    (editingDeck.params.weights && editingDeck.params.weights.length === 21
+                      ? editingDeck.params.weights.join(', ')
+                      : '')
+                  }
+                  onChange={(e) => setWeightsDraft(e.target.value)}
+                />
+              </div>
+
               <button
                 type="button"
                 className="btn btn-primary"
                 onClick={async () => {
+                  const parsedWeights = weightsDraft
+                    ? weightsDraft
+                        .split(/[,\s]+/)
+                        .map((s) => Number(s.trim()))
+                        .filter((n) => Number.isFinite(n))
+                    : editingDeck.params.weights;
                   await window.desktopApi.srsUpdateDeck(editingDeck.id, {
                     name: editingDeck.name.trim() || 'Deck',
                     description: editingDeck.description.trim(),
@@ -1276,7 +1394,11 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                     dailyReviewLimit: editingDeck.dailyReviewLimit,
                     desiredRetention: editingDeck.params.desiredRetention,
                     leechThreshold: editingDeck.params.leechThreshold,
+                    ...(parsedWeights && parsedWeights.length === 21
+                      ? { weights: parsedWeights }
+                      : {}),
                   });
+                  setWeightsDraft('');
                   setEditingDeck(null);
                   refreshData(editingDeck.id);
                 }}

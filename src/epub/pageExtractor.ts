@@ -88,9 +88,19 @@ function rectIntersectsViewport(rect: DOMRect, vp: DOMRect, margin = 2): boolean
  */
 export function extractVisiblePageContent(
   contentEl: HTMLElement,
-  viewportEl: HTMLElement
+  viewportEl: HTMLElement,
+  clipLeftPx = 0
 ): ExtractedPageContent {
-  const vpRect = viewportEl.getBoundingClientRect();
+  const rawVp = viewportEl.getBoundingClientRect();
+  const vpRect =
+    clipLeftPx > 0
+      ? new DOMRect(
+          rawVp.left + clipLeftPx,
+          rawVp.top,
+          Math.max(0, rawVp.width - clipLeftPx),
+          rawVp.height
+        )
+      : rawVp;
   const walker = document.createTreeWalker(contentEl, NodeFilter.SHOW_TEXT);
 
   const chars: string[] = [];

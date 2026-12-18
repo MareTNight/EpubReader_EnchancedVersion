@@ -19,7 +19,7 @@ Read Japanese EPUB novels in vertical or horizontal layout with **page-level off
   - **8,589** **JLPT N5–N1** tags
   - **242,145** **Kanjium Pitch Accent** downstep entries
   - **10,384** **KANJIDIC2** Kanji breakdowns (On/Kun, meanings, strokes, JLPT)
-- Hold **`Shift` + Hover** over any Japanese word for instant deinflected lookup, pitch accent, real example sentences, audio playback, and 1-click SRS mining.
+- Hold **`Shift` + Hover** over any Japanese word for instant deinflected lookup, pitch accent, real example sentences, audio playback, and 1-click SRS mining — with **8-direction drag-to-resize & drag-to-move** (remembers your preferred size).
 
 ### 3. Vietnamese, English & Bilingual Translation
 - Translate individual paragraphs, highlighted text selections, or the entire visible page into **Vietnamese (`VI`)**, **English (`EN`)**, or **Bilingual (`VI + EN`)** with separate offline disk caches.
@@ -29,9 +29,10 @@ Read Japanese EPUB novels in vertical or horizontal layout with **page-level off
 - Multiple Japanese voice options: **Anime-tuned Female Neural (`ja-JP-NanamiNeural`)**, **JapanesePod101 native word studio clips**, local **VOICEVOX**, Google JA TTS, and Web Speech fallback with offline audio caching.
 - **Instant Stop Control (`⏹`)**: Every audio button toggles dynamically (`🔊 → ⏳ → ⏹`), accompanied by a floating **Mini Audio Control Bar** so you can stop playback or cancel in-flight synthesis anytime from any screen.
 
-### 5. FSRS-5 Immersion SRS Deck & JSON Backup/Restore
-- True **19-weight FSRS-5 DSR scheduler** (Difficulty, Stability, Retrievability) with **Sentence / Cloze / Word** card modes, **Leech detection**, **True Retention (7d / 30d / All)**, **60-day Heatmap**, **14-day Forecast**, full deck/card editing, bulk permanent deletion, and **Anki TSV export**.
-- **1-Click Backup & Restore (`.json`)**: Smart-merge backup/restore for FSRS-5 decks/cards/logs, known Grammar/Vocab statuses, and EPUB reading progress.
+### 5. FSRS-6 Immersion SRS Deck (Anki 25.07+ Compatible) & Native `.apkg` Export
+- Official **21-parameter FSRS-6 DSR scheduler** (Difficulty, Stability, Retrievability with personalizable decay `w20` & same-day damping `w17–w19`) supporting custom 21-weight paste from Anki Deck Options, **Undo (`Ctrl+Z`)**, **Bury (`B`)**, **Sentence / Cloze / Word** card modes, **Leech detection**, **True Retention (7d / 30d / All)**, **60-day Heatmap**, **14-day Forecast**, full deck/card editing, and bulk permanent deletion.
+- **Native Anki `.apkg` Export (High-Retention Layout)** + **Anki TSV**: Exports ready-to-import `.apkg` packages with custom "Ttsu Immersion Pro" card templates (Active-Recall Front, color-coded Pitch Accent mora contours, Vietnamese & English translations, Tatoeba examples, dark/light CSS, and auto-bundled Japanese audio).
+- **1-Click Backup & Restore (`.json`)**: Smart-merge backup/restore for FSRS-6 decks/cards/logs, known Grammar/Vocab statuses, and EPUB reading progress.
 
 ### 6. Custom Background & Interactive Live2D Cubism 3/4 Companion
 - Supports custom Image/GIF/Video wallpapers and built-in Ambient animations (Sakura petals, Rain, Starry Night).

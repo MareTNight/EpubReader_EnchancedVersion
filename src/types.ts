@@ -251,6 +251,7 @@ export interface FsrsParams {
   relearningStepsMin: number[];
   leechThreshold: number;
   enableFuzz: boolean;
+  weights?: number[];
 }
 
 export interface FsrsCardSchedule {
@@ -447,8 +448,14 @@ export interface DesktopApi {
     rating: SrsRating,
     durationMs?: number
   ) => Promise<{ card: SrsCard; intervalLabel: string } | null>;
+  srsUndoReview: () => Promise<SrsCard | null>;
+  srsBuryCard: (cardId: string) => Promise<boolean>;
+  srsUnburyAll: (deckId?: string) => Promise<number>;
   srsGetAnalytics: (deckId?: string) => Promise<RetentionAnalytics>;
   srsExportAnkiDialog: (deckId?: string) => Promise<string | null>;
+  srsExportApkgDialog: (
+    deckId?: string
+  ) => Promise<{ filePath: string; cardCount: number; mediaCount: number } | null>;
 
   // Cross-Device JSON Sync Backup / Restore
   exportBackupJson: () => Promise<string>;
