@@ -453,13 +453,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <label className="toggle-row">
                 <input
                   type="checkbox"
-                  checked={settings.autoPlaySrsAudio}
-                  onChange={(e) => onUpdateSettings({ autoPlaySrsAudio: e.target.checked })}
+                  checked={Boolean(settings.passFailMode)}
+                  onChange={(e) => onUpdateSettings({ passFailMode: e.target.checked })}
                 />
                 <span>
                   {isVi
-                    ? 'Tự động phát âm khi lật thẻ ôn trong SRS Deck'
-                    : 'Auto-play pronunciation when revealing SRS flashcards'}
+                    ? 'Chế độ PassFail 2 trong SRS Deck (chỉ hiện 2 nút Fail / Pass như Add-on Anki)'
+                    : 'PassFail 2 mode in SRS Deck (show only Fail / Pass buttons like Anki Add-on)'}
                 </span>
               </label>
 

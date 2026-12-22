@@ -8,6 +8,8 @@
  *   and drives a live 60fps Web Audio AnalyserNode RMS amplitude envelope.
  */
 
+import { cleanTextForSpeech } from './contextSnippet';
+
 export type AudioPlaybackStatus = 'idle' | 'loading' | 'playing';
 
 export interface AudioPlaybackState {
@@ -179,7 +181,7 @@ export async function playJapaneseAudio(
   text: string,
   options?: { reading?: string; isSingleWord?: boolean }
 ): Promise<void> {
-  const clean = text.trim();
+  const clean = cleanTextForSpeech(text);
   if (!clean) return;
 
   stopJapaneseAudio();
@@ -301,7 +303,7 @@ export function toggleJapaneseAudio(
   text: string,
   options?: { reading?: string; isSingleWord?: boolean }
 ): void {
-  const clean = text.trim();
+  const clean = cleanTextForSpeech(text);
   if (!clean) return;
   if (currentState.status !== 'idle' && currentState.text === clean) {
     stopJapaneseAudio();

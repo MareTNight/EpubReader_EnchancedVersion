@@ -14,6 +14,7 @@ import { SrsStore } from '../electron/srs/srsStore';
 import { buildPitchAccentHtml, exportAnkiApkgBuffer } from '../electron/srs/apkgExporter';
 import { StudyStore } from '../electron/storage/studyStore';
 import { JapaneseAudioEngine } from '../electron/audio/ttsEngine';
+import { cleanTextForSpeech, extractFocusedSentence } from '../src/utils/contextSnippet';
 import JSZip from 'jszip';
 import initSqlJs from 'sql.js';
 
@@ -309,6 +310,65 @@ describe('FSRS-5 Immersion SRS Engine & Japanese Neural Audio', () => {
     expect(grammarRow!.fields).toContain('cloze-blank');
     expect(grammarRow!.tags).toContain('jlpt::N2');
     db.close();
+
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it('supports AutoReorder (JLPT/Shortest), True Retention matrix, and clean TTS clause stripping', () => {
+    const tmpDir = path.join(os.tmpdir(), `ttsu-addons-test-${Date.now()}`);
+    const store = new SrsStore(tmpDir);
+    const deck = store.getDecks()[0];
+
+    // 1. Speech text matches trimmed clause cleanly without ellipses or full paragraph bleed
+    const longText =
+      '小学生なりの小さな手をきちんとあげ、立ちあがってそう言ったら、放課後、職員室に来なさいと言われた上に、校庭もちゃんと走らされてしまったことについて、私、小柳奈ノ花は納得がいっていません。';
+    const focused = extractFocusedSentence(longText, '職員', 50);
+    expect(focused.trimmed).toBe(true);
+    expect(focused.text).toBe('…職員室に来なさいと言われた上に…');
+    expect(cleanTextForSpeech(focused.text)).toBe('職員室に来なさいと言われた上に');
+
+    // 2. AutoReorder: JLPT N5 -> N1
+    store.addCard({
+      kind: 'vocab',
+      sourceKey: 'v:n1',
+      expression: '余儀なくされる',
+      jlpt: 'N1',
+      meaning: 'be forced to',
+      sentenceJp: '景気悪化のため、会社は閉鎖を余儀なくされた。',
+    });
+    store.addCard({
+      kind: 'vocab',
+      sourceKey: 'v:n5',
+      expression: '図書館',
+      jlpt: 'N5',
+      meaning: 'library',
+      sentenceJp: '図書館へ行く。',
+    });
+
+    store.updateDeck(deck.id, { autoReorderMode: 'jlpt-asc' });
+    const qJlpt = store.getDueQueue(deck.id);
+    expect(qJlpt[0].card.expression).toBe('図書館');
+    expect(qJlpt[1].card.expression).toBe('余儀なくされる');
+
+    // 3. True Retention Matrix computes young/mature/total breakdown
+    const t0 = Date.now();
+    // Graduate first card via Easy -> becomes review state (young <21d)
+    const rev1 = store.submitReview(qJlpt[0].card.id, 4, 1000, t0 - 10 * 86_400_000);
+    expect(rev1).not.toBeNull();
+    // Review it again today as Good (passed review!)
+    store.submitReview(qJlpt[0].card.id, 3, 1200, t0);
+
+    const stats = store.getAnalytics(deck.id, t0);
+    expect(stats.trueRetentionTable.length).toBe(5);
+    const todayRow = stats.trueRetentionTable.find((r) => r.key === 'today')!;
+    expect(todayRow.total.passed).toBe(1);
+    expect(todayRow.total.failed).toBe(0);
+    expect(todayRow.total.rate).toBe(100);
+    expect(todayRow.young.total).toBe(1);
+
+    // 4. Default settings have autoPlaySrsAudio disabled
+    const studyStore = new StudyStore(tmpDir);
+    expect(studyStore.getSettings().autoPlaySrsAudio).toBe(false);
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });

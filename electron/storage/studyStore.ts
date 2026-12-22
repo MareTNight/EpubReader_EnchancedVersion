@@ -37,6 +37,8 @@ export interface AppSettings {
   voicevoxUrl: string;
   voicevoxSpeaker: number;
   autoPlaySrsAudio: boolean;
+  /** PassFail 2 add-on mode: collapse 4 rating buttons into 2 (Fail / Pass) */
+  passFailMode?: boolean;
   // Custom Background & Live2D Companion
   customBgType: CustomBgType;
   customBgUrl: string;
@@ -76,7 +78,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   voicePitchShift: 0,
   voicevoxUrl: 'http://127.0.0.1:50021',
   voicevoxSpeaker: 8,
-  autoPlaySrsAudio: true,
+  autoPlaySrsAudio: false,
+  passFailMode: false,
   customBgType: 'none',
   customBgUrl: '',
   customBgOpacity: 0.28,

@@ -63,7 +63,7 @@ export function extractFocusedSentence(
 
   // If the matched clause is very short (e.g. "放課後、"), expand gently to include 1 neighboring
   // clause while keeping the focused snippet crisp and <= maxChars.
-  const MIN_PREFERRED = 18;
+  const MIN_PREFERRED = 12;
   while (currentLen() < MIN_PREFERRED) {
     const canNext = endIdx + 1 < clauses.length;
     const canPrev = startIdx > 0;
@@ -111,4 +111,16 @@ export function extractFocusedSentence(
     text: finalText,
     trimmed: trimmedLeft || trimmedRight,
   };
+}
+
+/**
+ * Strips leading/trailing visual ellipses and punctuation artifacts before sending
+ * Japanese text to neural TTS / Web Speech so playback matches the visible clause cleanly.
+ */
+export function cleanTextForSpeech(text: string): string {
+  return (text || '')
+    .replace(/^[\s…⋯.・、，；]+/, '')
+    .replace(/[\s…⋯.・、，；]+$/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }

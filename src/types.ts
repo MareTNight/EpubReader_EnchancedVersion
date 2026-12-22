@@ -62,6 +62,7 @@ export interface AppSettings {
   voicevoxUrl: string;
   voicevoxSpeaker: number;
   autoPlaySrsAudio: boolean;
+  passFailMode?: boolean;
   customBgType: CustomBgType;
   customBgUrl: string;
   customBgOpacity: number;
@@ -239,10 +240,11 @@ export interface AnalyzePageSentenceInput {
   pageStart: number;
 }
 
-// SRS FSRS-5 Types
+// SRS FSRS-6 Types
 export type SrsCardKind = 'vocab' | 'grammar';
 export type SrsCardMode = 'sentence' | 'cloze' | 'word';
 export type SrsRating = 1 | 2 | 3 | 4;
+export type AutoReorderMode = 'created' | 'jlpt-asc' | 'shortest-sentence' | 'common-first';
 
 export interface FsrsParams {
   desiredRetention: number;
@@ -252,6 +254,7 @@ export interface FsrsParams {
   leechThreshold: number;
   enableFuzz: boolean;
   weights?: number[];
+  autoReorderMode?: AutoReorderMode;
 }
 
 export interface FsrsCardSchedule {
@@ -315,6 +318,20 @@ export interface DueQueueItem {
   retrievability: number;
 }
 
+export interface TrueRetentionBucket {
+  passed: number;
+  failed: number;
+  total: number;
+  rate: number | null;
+}
+
+export interface TrueRetentionPeriod {
+  key: 'today' | 'yesterday' | 'week' | 'month' | 'all';
+  young: TrueRetentionBucket;
+  mature: TrueRetentionBucket;
+  total: TrueRetentionBucket;
+}
+
 export interface RetentionAnalytics {
   totalCards: number;
   newCards: number;
@@ -328,6 +345,7 @@ export interface RetentionAnalytics {
   trueRetention7d: number;
   trueRetention30d: number;
   trueRetentionAll: number;
+  trueRetentionTable?: TrueRetentionPeriod[];
   avgRetrievability: number;
   streakDays: number;
   jlptMastery: Record<JlptLevel, { total: number; mature: number; learning: number }>;

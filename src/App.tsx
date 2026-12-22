@@ -40,7 +40,8 @@ const FALLBACK_SETTINGS: AppSettings = {
   voicePitchShift: 0,
   voicevoxUrl: 'http://127.0.0.1:50021',
   voicevoxSpeaker: 8,
-  autoPlaySrsAudio: true,
+  autoPlaySrsAudio: false,
+  passFailMode: false,
   customBgType: 'none',
   customBgUrl: '',
   customBgOpacity: 0.28,
@@ -281,6 +282,7 @@ export const App: React.FC = () => {
               refreshSrsMeta();
             }}
             onSelectActiveDeck={(deckId) => handleUpdateSettings({ activeDeckId: deckId })}
+            onUpdateSettings={handleUpdateSettings}
             onCompanionReact={triggerCompanion}
             onCardsChanged={refreshSrsMeta}
           />

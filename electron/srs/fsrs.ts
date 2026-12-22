@@ -11,6 +11,7 @@
 
 export type CardState = 'new' | 'learning' | 'review' | 'relearning';
 export type Rating = 1 | 2 | 3 | 4; // 1=Again, 2=Hard, 3=Good, 4=Easy
+export type AutoReorderMode = 'created' | 'jlpt-asc' | 'shortest-sentence' | 'common-first';
 
 export const FSRS_VERSION = 'FSRS-6';
 
@@ -40,6 +41,8 @@ export interface FsrsParams {
   enableFuzz: boolean;
   /** Optional custom 21-parameter FSRS-6 weights (defaults to official Anki FSRS-6 weights) */
   weights?: number[];
+  /** AutoReorder add-on strategy for New cards */
+  autoReorderMode?: AutoReorderMode;
 }
 
 export const DEFAULT_FSRS_PARAMS: FsrsParams = {

@@ -6,6 +6,7 @@ import {
   toggleJapaneseAudio,
   type AudioPlaybackState,
 } from '../utils/audioPlayer';
+import { cleanTextForSpeech } from '../utils/contextSnippet';
 
 interface SpeakButtonProps {
   text: string;
@@ -36,7 +37,7 @@ export const SpeakButton: React.FC<SpeakButtonProps> = ({
 
   useEffect(() => subscribeAudioState(setAudioState), []);
 
-  const clean = text.trim();
+  const clean = cleanTextForSpeech(text);
   const isMine = Boolean(clean) && audioState.text === clean && audioState.status !== 'idle';
   const isLoading = isMine && audioState.status === 'loading';
   const isPlaying = isMine && audioState.status === 'playing';

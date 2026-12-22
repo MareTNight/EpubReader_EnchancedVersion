@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowUpDown,
   BarChart3,
   Brain,
   CheckCircle2,
   CheckSquare,
+  ChevronDown,
   Download,
   Edit3,
   EyeOff,
@@ -17,15 +19,18 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Scissors,
   Search,
   Sliders,
   Sparkles,
   Square,
   Trash2,
   Undo2,
+  Volume2,
 } from 'lucide-react';
 import type {
   AppSettings,
+  AutoReorderMode,
   CompanionMood,
   DueQueueItem,
   JlptLevel,
@@ -34,21 +39,64 @@ import type {
   SrsCardMode,
   SrsDeckSummary,
   SrsRating,
+  TrueRetentionBucket,
 } from '../types';
-import { playJapaneseAudio, stopJapaneseAudio, toggleJapaneseAudio } from '../utils/audioPlayer';
-import { extractFocusedSentence } from '../utils/contextSnippet';
+import { stopJapaneseAudio, toggleJapaneseAudio } from '../utils/audioPlayer';
+import { cleanTextForSpeech, extractFocusedSentence } from '../utils/contextSnippet';
 import { SpeakButton } from './SpeakButton';
 
 interface SrsDeckViewProps {
   settings: AppSettings;
   onBack: () => void;
   onSelectActiveDeck: (deckId: string) => void;
+  onUpdateSettings?: (patch: Partial<AppSettings>) => void;
   onCompanionReact: (mood: CompanionMood, message?: string) => void;
   onCardsChanged: () => void;
 }
 
 const JLPT_LEVELS: JlptLevel[] = ['N5', 'N4', 'N3', 'N2', 'N1'];
 const ALL_JLPT: JlptLevel[] = ['N5', 'N4', 'N3', 'N2', 'N1', 'other'];
+const JLPT_RANK: Record<JlptLevel, number> = { N5: 1, N4: 2, N3: 3, N2: 4, N1: 5, other: 6 };
+
+type BrowseFilter =
+  | 'all'
+  | 'vocab'
+  | 'grammar'
+  | 'new'
+  | 'learning'
+  | 'young'
+  | 'mature'
+  | 'leech'
+  | 'suspended'
+  | 'long';
+
+type BrowseSort =
+  | 'created-desc'
+  | 'due-asc'
+  | 'stability-desc'
+  | 'stability-asc'
+  | 'difficulty-desc'
+  | 'retrievability-asc'
+  | 'lapses-desc'
+  | 'reps-desc'
+  | 'jlpt-asc'
+  | 'sentence-len-desc';
+
+function estimateCardR(card: SrsCard): number | null {
+  if (card.schedule.state === 'new' || card.schedule.stability <= 0 || !card.schedule.lastReview) {
+    return null;
+  }
+  const elapsedDays = Math.max(0, (Date.now() - card.schedule.lastReview) / 86_400_000);
+  const decay = -0.1542;
+  const factor = Math.pow(0.9, 1 / decay) - 1;
+  const r = Math.pow(1 + (factor * elapsedDays) / card.schedule.stability, decay);
+  return Math.round(Math.max(0, Math.min(1, r)) * 100);
+}
+
+function formatRetentionCell(b: TrueRetentionBucket): string {
+  if (b.total === 0 || b.rate === null) return '—';
+  return `${b.rate.toFixed(1)}% (${b.passed}/${b.total})`;
+}
 
 function renderSentenceWithTarget(sentence: string, target: string, cloze: boolean) {
   if (!sentence) return null;
@@ -63,7 +111,7 @@ function renderSentenceWithTarget(sentence: string, target: string, cloze: boole
       {cloze ? (
         <span className="srs-cloze-blank">［　　　］</span>
       ) : (
-        <strong className="srs-target-highlight">{sentence.slice(idx, idx + target.length)}</strong>
+        <strong className="anki-target-red">{sentence.slice(idx, idx + target.length)}</strong>
       )}
       {sentence.slice(idx + target.length)}
     </>
@@ -74,10 +122,12 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
   settings,
   onBack,
   onSelectActiveDeck,
+  onUpdateSettings,
   onCompanionReact,
   onCardsChanged,
 }) => {
   const isVi = settings.language === 'vi';
+  const passFailMode = Boolean(settings.passFailMode);
   const [subView, setSubView] = useState<'decks' | 'review' | 'browse' | 'analytics'>('decks');
   const [decks, setDecks] = useState<SrsDeckSummary[]>([]);
   const [selectedDeckId, setSelectedDeckId] = useState<string>(
@@ -86,13 +136,22 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
   const [analytics, setAnalytics] = useState<RetentionAnalytics | null>(null);
   const [cards, setCards] = useState<SrsCard[]>([]);
 
-  // Review session state
+  // Review session state (STRICTLY NO AUTO-PLAY AUDIO — playback only on explicit user click / R key!)
   const [queue, setQueue] = useState<DueQueueItem[]>([]);
   const [revealed, setRevealed] = useState(false);
   const [expandFullSentence, setExpandFullSentence] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [sessionDoneCount, setSessionDoneCount] = useState(0);
   const [cramMode, setCramMode] = useState(false);
   const cardStartRef = useRef<number>(Date.now());
+
+  // Live matched translation for trimmed clauses of legacy long cards
+  const [trimmedTrans, setTrimmedTrans] = useState<{
+    key: string;
+    vi?: string;
+    en?: string;
+  } | null>(null);
+  const trimmedTransCacheRef = useRef<Map<string, { vi?: string; en?: string }>>(new Map());
 
   // Deck creation & full editing modal
   const [newDeckName, setNewDeckName] = useState('');
@@ -101,14 +160,16 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
   const [exportMsg, setExportMsg] = useState<string | null>(null);
   const [canUndo, setCanUndo] = useState(false);
 
-  // Card editing & bulk selection/permanent deletion
+  // Card editing & Advanced Browser selection/sorting
   const [editingCard, setEditingCard] = useState<SrsCard | null>(null);
   const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(new Set());
   const [bulkMoveDeckId, setBulkMoveDeckId] = useState<string>('');
+  const [trimmingBusy, setTrimmingBusy] = useState(false);
 
-  // Browser filters
+  // Advanced Browser filters & sort
   const [browseSearch, setBrowseSearch] = useState('');
-  const [browseFilter, setBrowseFilter] = useState<'all' | 'vocab' | 'grammar' | 'leech' | 'suspended'>('all');
+  const [browseFilter, setBrowseFilter] = useState<BrowseFilter>('all');
+  const [browseSort, setBrowseSort] = useState<BrowseSort>('created-desc');
 
   const refreshData = useCallback(
     async (deckId = selectedDeckId) => {
@@ -139,13 +200,29 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
     refreshData(selectedDeckId).catch(console.error);
   }, [selectedDeckId, refreshData]);
 
+  // Stop any playing audio when leaving SRS view or switching subviews
+  useEffect(() => {
+    return () => {
+      stopJapaneseAudio();
+    };
+  }, []);
+
+  const switchSubView = (next: 'decks' | 'review' | 'browse' | 'analytics') => {
+    stopJapaneseAudio();
+    setMoreMenuOpen(false);
+    setSubView(next);
+  };
+
   const startReview = async (deckId: string, cram = false) => {
+    stopJapaneseAudio();
+    setMoreMenuOpen(false);
     setSelectedDeckId(deckId);
     onSelectActiveDeck(deckId);
     const due = await window.desktopApi.srsGetDueQueue(deckId, cram);
     setQueue(due);
     setCramMode(cram);
     setRevealed(false);
+    setExpandFullSentence(false);
     setSessionDoneCount(0);
     cardStartRef.current = Date.now();
     setSubView('review');
@@ -155,6 +232,8 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
 
   useEffect(() => {
     setExpandFullSentence(false);
+    setMoreMenuOpen(false);
+    setTrimmedTrans(null);
   }, [currentItem?.card.id]);
 
   const focusedReviewSentence = useMemo(() => {
@@ -166,20 +245,99 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
     ? currentItem?.card.sentenceJp || ''
     : focusedReviewSentence.text;
 
-  useEffect(() => {
-    if (subView !== 'review' || !currentItem || !settings.autoPlaySrsAudio) return;
-    if (revealed) {
-      const text = currentItem.card.sentenceJp || currentItem.card.expression;
-      playJapaneseAudio(text, {
-        reading: currentItem.card.reading,
-        isSingleWord: !currentItem.card.sentenceJp,
-      }).catch(() => {});
+  // Exact speech text synchronized 1:1 with what is visible on screen (never the hidden full paragraph!)
+  const reviewSpeechText = useMemo(() => {
+    if (!currentItem) return '';
+    if (currentItem.card.mode === 'word' || !displayReviewSentence) {
+      return cleanTextForSpeech(currentItem.card.expression);
     }
-  }, [subView, currentItem?.card.id, revealed, settings.autoPlaySrsAudio]);
+    return cleanTextForSpeech(displayReviewSentence);
+  }, [currentItem, displayReviewSentence]);
+
+  // When an older saved card has a long paragraph that was auto-trimmed to a clause,
+  // fetch the cached translation for the trimmed clause so the meaning matches the displayed Japanese 1:1.
+  useEffect(() => {
+    if (
+      subView !== 'review' ||
+      !revealed ||
+      !currentItem ||
+      !focusedReviewSentence.trimmed ||
+      expandFullSentence
+    ) {
+      return;
+    }
+    const cleanClause = cleanTextForSpeech(focusedReviewSentence.text);
+    if (!cleanClause) return;
+    const cacheKey = `${currentItem.card.id}:${cleanClause}:${settings.translationTargetLang}`;
+    const cached = trimmedTransCacheRef.current.get(cacheKey);
+    if (cached) {
+      setTrimmedTrans({ key: cacheKey, ...cached });
+      return;
+    }
+    let cancelled = false;
+    window.desktopApi
+      .translateParagraph(cleanClause, settings.translationTargetLang || 'both')
+      .then((res) => {
+        if (cancelled) return;
+        const entry = {
+          vi:
+            res.translatedVi ||
+            (settings.translationTargetLang === 'vi' ? res.translatedText : undefined),
+          en:
+            res.translatedEn ||
+            (settings.translationTargetLang === 'en' ? res.translatedText : undefined),
+        };
+        trimmedTransCacheRef.current.set(cacheKey, entry);
+        setTrimmedTrans({ key: cacheKey, ...entry });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    subView,
+    revealed,
+    currentItem?.card.id,
+    focusedReviewSentence.trimmed,
+    focusedReviewSentence.text,
+    expandFullSentence,
+    settings.translationTargetLang,
+  ]);
+
+  const activeClauseKey =
+    currentItem && focusedReviewSentence.trimmed && !expandFullSentence
+      ? `${currentItem.card.id}:${cleanTextForSpeech(focusedReviewSentence.text)}:${settings.translationTargetLang}`
+      : '';
+
+  const shownSentenceVi =
+    !expandFullSentence && focusedReviewSentence.trimmed && trimmedTrans?.key === activeClauseKey
+      ? trimmedTrans.vi || ''
+      : currentItem?.card.sentenceVi || '';
+
+  const shownSentenceEn =
+    !expandFullSentence && focusedReviewSentence.trimmed && trimmedTrans?.key === activeClauseKey
+      ? trimmedTrans.en || ''
+      : currentItem?.card.sentenceEn || '';
+
+  // Live Anki queue breakdown counts (New = blue, Learning/Relearning = red, Review = green)
+  const queueBreakdown = useMemo(() => {
+    let qNew = 0;
+    let qLearn = 0;
+    let qRev = 0;
+    for (const item of queue) {
+      const st = item.card.schedule.state;
+      if (st === 'new') qNew++;
+      else if (st === 'learning' || st === 'relearning') qLearn++;
+      else qRev++;
+    }
+    return { qNew, qLearn, qRev };
+  }, [queue]);
 
   const handleRate = useCallback(
     async (rating: SrsRating) => {
       if (!currentItem) return;
+      stopJapaneseAudio();
+      setMoreMenuOpen(false);
       const elapsed = Date.now() - cardStartRef.current;
       await window.desktopApi.srsSubmitReview(currentItem.card.id, rating, elapsed);
 
@@ -219,6 +377,8 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
   );
 
   const handleUndoReview = useCallback(async () => {
+    stopJapaneseAudio();
+    setMoreMenuOpen(false);
     const restored = await window.desktopApi.srsUndoReview();
     if (!restored) {
       setCanUndo(false);
@@ -234,6 +394,8 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
 
   const handleBuryCurrent = useCallback(async () => {
     if (!currentItem) return;
+    stopJapaneseAudio();
+    setMoreMenuOpen(false);
     await window.desktopApi.srsBuryCard(currentItem.card.id);
     setRevealed(false);
     setQueue((prev) => prev.slice(1));
@@ -241,7 +403,18 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
     onCardsChanged();
   }, [currentItem, selectedDeckId, refreshData, onCardsChanged]);
 
-  // Keyboard shortcuts during Review
+  const handleSuspendCurrent = useCallback(async () => {
+    if (!currentItem) return;
+    stopJapaneseAudio();
+    setMoreMenuOpen(false);
+    await window.desktopApi.srsUpdateCard(currentItem.card.id, { suspended: true });
+    setRevealed(false);
+    setQueue((prev) => prev.slice(1));
+    await refreshData(selectedDeckId);
+    onCardsChanged();
+  }, [currentItem, selectedDeckId, refreshData, onCardsChanged]);
+
+  // Keyboard shortcuts during Review (matching real Anki + PassFail 2)
   useEffect(() => {
     if (subView !== 'review' || editingCard) return;
     const onKey = (e: KeyboardEvent) => {
@@ -256,22 +429,53 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
         e.preventDefault();
         if (!revealed) setRevealed(true);
         else handleRate(3);
-      } else if (revealed && (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4')) {
+      } else if (revealed && passFailMode && (e.key === '1' || e.key === '2')) {
+        e.preventDefault();
+        handleRate(e.key === '1' ? 1 : 3);
+      } else if (
+        revealed &&
+        !passFailMode &&
+        (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4')
+      ) {
         e.preventDefault();
         handleRate(Number(e.key) as SrsRating);
-      } else if (e.key.toLowerCase() === 'b') {
+      } else if (e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        setEditingCard({ ...currentItem.card });
+      } else if (e.key.toLowerCase() === 'b' || e.key === '-') {
         e.preventDefault();
         handleBuryCurrent().catch(() => {});
+      } else if (e.key === '@') {
+        e.preventDefault();
+        handleSuspendCurrent().catch(() => {});
       } else if (e.key.toLowerCase() === 'r') {
-        const text = currentItem.card.sentenceJp || currentItem.card.expression;
-        toggleJapaneseAudio(text, { reading: currentItem.card.reading });
+        e.preventDefault();
+        if (reviewSpeechText) {
+          toggleJapaneseAudio(reviewSpeechText, {
+            reading: currentItem.card.reading,
+            isSingleWord: currentItem.card.mode === 'word' || !displayReviewSentence,
+          });
+        }
       } else if (e.key === 'Escape') {
+        setMoreMenuOpen(false);
         stopJapaneseAudio();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [subView, currentItem, revealed, editingCard, handleRate, handleUndoReview, handleBuryCurrent]);
+  }, [
+    subView,
+    currentItem,
+    revealed,
+    editingCard,
+    passFailMode,
+    reviewSpeechText,
+    displayReviewSentence,
+    handleRate,
+    handleUndoReview,
+    handleBuryCurrent,
+    handleSuspendCurrent,
+  ]);
 
   const handleCreateDeck = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -320,6 +524,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
         : `Permanently delete card "${card.expression}" and all its review history? (Cannot be undone)`
     );
     if (!ok) return;
+    stopJapaneseAudio();
     await window.desktopApi.srsDeleteCard(card.id);
     if (fromReview) {
       setRevealed(false);
@@ -363,13 +568,83 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
     onCardsChanged();
   };
 
+  const handleTrimLongCards = async (onlySelected = false) => {
+    const pool = onlySelected
+      ? cards.filter((c) => selectedCardIds.has(c.id))
+      : cards;
+    const targets = pool.filter((c) => c.sentenceJp && c.sentenceJp.length > 50);
+    if (targets.length === 0) {
+      setExportMsg(
+        isVi
+          ? 'Không có thẻ nào có câu dài trên 50 ký tự cần rút gọn!'
+          : 'No cards with sentences longer than 50 characters found.'
+      );
+      return;
+    }
+    setTrimmingBusy(true);
+    let fixed = 0;
+    try {
+      for (const c of targets) {
+        const focused = extractFocusedSentence(c.sentenceJp, c.expression, 50);
+        if (!focused.trimmed) continue;
+        const cleanClause = cleanTextForSpeech(focused.text);
+        let nextVi = c.sentenceVi || '';
+        let nextEn = c.sentenceEn || '';
+        try {
+          const tr = await window.desktopApi.translateParagraph(cleanClause, 'both');
+          if (tr.translatedVi) nextVi = tr.translatedVi;
+          if (tr.translatedEn) nextEn = tr.translatedEn;
+        } catch {
+          // offline fallback: keep existing translations if network unavailable
+        }
+        await window.desktopApi.srsUpdateCard(c.id, {
+          sentenceJp: focused.text,
+          sentenceVi: nextVi,
+          sentenceEn: nextEn,
+        });
+        fixed++;
+      }
+      await refreshData(selectedDeckId);
+      onCardsChanged();
+      setExportMsg(
+        isVi
+          ? `Đã rút gọn & đồng bộ bản dịch chuẩn cho ${fixed} thẻ câu dài!`
+          : `Trimmed & re-synced translations for ${fixed} long-sentence cards!`
+      );
+    } finally {
+      setTrimmingBusy(false);
+    }
+  };
+
+  // Advanced Browser: multi-filter + sortable FSRS telemetry
   const filteredBrowseCards = useMemo(() => {
     const q = browseSearch.trim().toLowerCase();
-    return cards.filter((c) => {
+    const list = cards.filter((c) => {
       if (browseFilter === 'vocab' && c.kind !== 'vocab') return false;
       if (browseFilter === 'grammar' && c.kind !== 'grammar') return false;
+      if (browseFilter === 'new' && c.schedule.state !== 'new') return false;
+      if (
+        browseFilter === 'learning' &&
+        c.schedule.state !== 'learning' &&
+        c.schedule.state !== 'relearning'
+      ) {
+        return false;
+      }
+      if (
+        browseFilter === 'young' &&
+        !(c.schedule.state === 'review' && c.schedule.scheduledDays < 21)
+      ) {
+        return false;
+      }
+      if (
+        browseFilter === 'mature' &&
+        !(c.schedule.state === 'review' && c.schedule.scheduledDays >= 21)
+      ) {
+        return false;
+      }
       if (browseFilter === 'leech' && !c.schedule.isLeech) return false;
       if (browseFilter === 'suspended' && !c.schedule.suspended) return false;
+      if (browseFilter === 'long' && (!c.sentenceJp || c.sentenceJp.length <= 50)) return false;
       if (q) {
         return (
           c.expression.toLowerCase().includes(q) ||
@@ -377,12 +652,44 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
           c.meaning.toLowerCase().includes(q) ||
           c.sentenceJp.toLowerCase().includes(q) ||
           (c.sentenceVi || '').toLowerCase().includes(q) ||
-          (c.sentenceEn || '').toLowerCase().includes(q)
+          (c.sentenceEn || '').toLowerCase().includes(q) ||
+          (c.bookTitle || '').toLowerCase().includes(q)
         );
       }
       return true;
     });
-  }, [cards, browseSearch, browseFilter]);
+
+    return [...list].sort((a, b) => {
+      switch (browseSort) {
+        case 'due-asc':
+          return a.schedule.due - b.schedule.due;
+        case 'stability-desc':
+          return b.schedule.stability - a.schedule.stability;
+        case 'stability-asc':
+          return a.schedule.stability - b.schedule.stability;
+        case 'difficulty-desc':
+          return b.schedule.difficulty - a.schedule.difficulty;
+        case 'retrievability-asc':
+          return (estimateCardR(a) ?? 101) - (estimateCardR(b) ?? 101);
+        case 'lapses-desc':
+          return b.schedule.lapses - a.schedule.lapses;
+        case 'reps-desc':
+          return b.schedule.reps - a.schedule.reps;
+        case 'jlpt-asc':
+          return (JLPT_RANK[a.jlpt] || 6) - (JLPT_RANK[b.jlpt] || 6);
+        case 'sentence-len-desc':
+          return (b.sentenceJp?.length || 0) - (a.sentenceJp?.length || 0);
+        case 'created-desc':
+        default:
+          return b.createdAt - a.createdAt;
+      }
+    });
+  }, [cards, browseSearch, browseFilter, browseSort]);
+
+  const longCardCount = useMemo(
+    () => cards.filter((c) => c.sentenceJp && c.sentenceJp.length > 50).length,
+    [cards]
+  );
 
   const allFilteredSelected =
     filteredBrowseCards.length > 0 &&
@@ -414,12 +721,31 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
   };
 
   const activeDeck = decks.find((d) => d.id === selectedDeckId) || decks[0];
+  const autoReorderLabel = (mode?: AutoReorderMode) => {
+    switch (mode) {
+      case 'jlpt-asc':
+        return 'AutoReorder: JLPT N5→N1';
+      case 'shortest-sentence':
+        return isVi ? 'AutoReorder: Câu ngắn i+1' : 'AutoReorder: Shortest i+1';
+      case 'common-first':
+        return isVi ? 'AutoReorder: Phổ biến trước' : 'AutoReorder: Common First';
+      default:
+        return null;
+    }
+  };
 
   return (
-    <div className="srs-shell">
+    <div className={`srs-shell ${subView === 'review' ? 'srs-shell-review' : ''}`}>
       <header className="srs-topbar">
         <div className="topbar-left">
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              stopJapaneseAudio();
+              onBack();
+            }}
+          >
             <ArrowLeft size={16} />
             <span>{isVi ? 'Quay lại' : 'Back'}</span>
           </button>
@@ -433,7 +759,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
           <button
             type="button"
             className={`btn btn-ghost btn-sm ${subView === 'decks' ? 'active' : ''}`}
-            onClick={() => setSubView('decks')}
+            onClick={() => switchSubView('decks')}
           >
             <Layers size={15} />
             <span>{isVi ? 'Bộ thẻ (Decks)' : 'Decks'}</span>
@@ -449,18 +775,18 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
           <button
             type="button"
             className={`btn btn-ghost btn-sm ${subView === 'browse' ? 'active' : ''}`}
-            onClick={() => setSubView('browse')}
+            onClick={() => switchSubView('browse')}
           >
             <Search size={15} />
-            <span>{isVi ? `Kho thẻ (${cards.length})` : `Cards (${cards.length})`}</span>
+            <span>{isVi ? `Advanced Browser (${cards.length})` : `Browser (${cards.length})`}</span>
           </button>
           <button
             type="button"
             className={`btn btn-ghost btn-sm ${subView === 'analytics' ? 'active' : ''}`}
-            onClick={() => setSubView('analytics')}
+            onClick={() => switchSubView('analytics')}
           >
             <BarChart3 size={15} />
-            <span>Retention Analytics</span>
+            <span>True Retention</span>
           </button>
         </nav>
 
@@ -494,7 +820,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
         </div>
       )}
 
-      <main className="srs-main">
+      <main className={`srs-main ${subView === 'review' ? 'srs-main-anki-review' : ''}`}>
         {/* ======================== DECKS VIEW ======================== */}
         {subView === 'decks' && (
           <div className="srs-container">
@@ -525,10 +851,37 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
               </div>
             )}
 
+            {/* Quick Anki Add-on Strip */}
+            <div className="anki-addons-strip">
+              <div className="anki-addons-title">
+                <Sparkles size={14} />
+                <span>{isVi ? 'Anki Add-ons tích hợp sẵn:' : 'Built-in Anki Add-ons:'}</span>
+              </div>
+              <div className="anki-addons-pills">
+                <span className="addon-chip active">✓ True Retention</span>
+                <span className="addon-chip active">✓ Advanced Browser</span>
+                <span className="addon-chip active">✓ AutoReorder</span>
+                <span className="addon-chip active">✓ Local Audio Cache</span>
+                <button
+                  type="button"
+                  className={`addon-chip clickable ${passFailMode ? 'active' : ''}`}
+                  onClick={() => onUpdateSettings?.({ passFailMode: !passFailMode })}
+                  title={
+                    isVi
+                      ? 'Bật/Tắt chế độ PassFail 2 (chỉ còn 2 nút Fail / Pass như Add-on Anki)'
+                      : 'Toggle PassFail 2 (2 buttons: Fail / Pass)'
+                  }
+                >
+                  {passFailMode ? '✓' : '○'} PassFail 2 ({passFailMode ? 'ON' : 'OFF'})
+                </button>
+              </div>
+            </div>
+
             <div className="srs-deck-list">
               {decks.map((d) => {
                 const dueTotal = d.newCount + d.learningCount + d.dueReviewCount;
                 const isDefault = d.id === selectedDeckId;
+                const reorderTag = autoReorderLabel(d.params.autoReorderMode);
                 return (
                   <div
                     key={d.id}
@@ -547,10 +900,11 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                               {isVi ? 'Deck Mining mặc định' : 'Active Mining Deck'}
                             </span>
                           )}
+                          {reorderTag && <span className="fsrs-pill">{reorderTag}</span>}
                         </h3>
                         {d.description && <p className="deck-desc-line">{d.description}</p>}
                         <p className="muted-note">
-                          FSRS-5 • Target Retention:{' '}
+                          FSRS-6 • Target Retention:{' '}
                           <strong>{Math.round(d.params.desiredRetention * 100)}%</strong> •{' '}
                           {isVi ? 'Tổng' : 'Total'}: <strong>{d.totalCards}</strong> •{' '}
                           {isVi ? 'Thuộc sâu (Mature)' : 'Mature'}: <strong>{d.matureCount}</strong>
@@ -618,7 +972,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                         }}
                       >
                         <Sliders size={14} />
-                        <span>{isVi ? 'Chỉnh sửa Deck & FSRS-5' : 'Edit Deck & FSRS-5'}</span>
+                        <span>{isVi ? 'Cài đặt Deck & FSRS-6' : 'Deck Options & FSRS-6'}</span>
                       </button>
 
                       {decks.length > 1 && (
@@ -670,272 +1024,412 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
           </div>
         )}
 
-        {/* ======================== REVIEW SESSION VIEW ======================== */}
+        {/* ======================== AUTHENTIC ANKI REVIEW SESSION VIEW ======================== */}
         {subView === 'review' && (
-          <div className="srs-review-stage">
+          <div className="anki-review-layout">
             {!currentItem ? (
-              <div className="srs-done-box">
-                <CheckCircle2 size={44} className="accent-green" />
-                <h2>{isVi ? 'Hoàn thành phiên ôn tập!' : 'Review Session Complete!'}</h2>
-                <p className="muted-note">
-                  {isVi
-                    ? `Bạn đã hoàn thành ${sessionDoneCount} thẻ trong phiên này. FSRS-5 đã tính tối ưu lịch ôn lại cho từng thẻ.`
-                    : `You completed ${sessionDoneCount} cards this session. FSRS-5 has scheduled optimal next intervals.`}
-                </p>
-                <div className="empty-actions">
-                  <button type="button" className="btn btn-primary" onClick={() => setSubView('decks')}>
-                    {isVi ? 'Về danh sách Deck' : 'Back to Decks'}
-                  </button>
-                  {cards.length > 0 && (
+              <div className="anki-review-scroll">
+                <div className="srs-done-box">
+                  <CheckCircle2 size={44} className="accent-green" />
+                  <h2>{isVi ? 'Hoàn thành phiên ôn tập!' : 'Congratulations! Finished for now.'}</h2>
+                  <p className="muted-note">
+                    {isVi
+                      ? `Bạn đã hoàn thành ${sessionDoneCount} thẻ trong phiên này. FSRS-6 đã tính tối ưu lịch ôn lại cho từng thẻ.`
+                      : `You completed ${sessionDoneCount} cards this session. FSRS-6 has scheduled optimal next intervals.`}
+                  </p>
+                  <div className="empty-actions">
                     <button
                       type="button"
-                      className="btn btn-secondary"
-                      onClick={() => startReview(selectedDeckId, true)}
+                      className="btn btn-primary"
+                      onClick={() => switchSubView('decks')}
                     >
-                      <Sparkles size={15} />
-                      <span>{isVi ? 'Ôn luyện thêm (Cram Mode)' : 'Practice More (Cram)'}</span>
+                      {isVi ? 'Về danh sách Deck' : 'Back to Decks'}
                     </button>
-                  )}
+                    {cards.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => startReview(selectedDeckId, true)}
+                      >
+                        <Sparkles size={15} />
+                        <span>{isVi ? 'Ôn luyện thêm (Cram Mode)' : 'Practice More (Cram)'}</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ) : (
-              <div className="srs-flashcard-wrap">
-                <div className="srs-review-meta-bar">
-                  <span>
-                    {activeDeck?.name} • {isVi ? 'Còn lại' : 'Remaining'}:{' '}
-                    <strong>{queue.length}</strong>
-                  </span>
-                  <div className="srs-fsrs-pills">
-                    <span className={`jlpt-badge jlpt-${currentItem.card.jlpt.toLowerCase()}`}>
-                      {currentItem.card.jlpt === 'other' ? 'Other' : currentItem.card.jlpt}
-                    </span>
-                    <span className="fsrs-pill">
-                      {currentItem.card.kind.toUpperCase()} • {currentItem.card.mode}
-                    </span>
-                    {currentItem.card.schedule.stability > 0 && (
-                      <span className="fsrs-pill" title="FSRS-5 Memory Stability & Retrievability">
-                        S={currentItem.card.schedule.stability.toFixed(1)}d • R=
-                        {currentItem.retrievability}%
+              <>
+                <div className="anki-review-scroll" onClick={() => setMoreMenuOpen(false)}>
+                  {/* Minimal unobtrusive FSRS metadata header */}
+                  <div className="anki-top-strip">
+                    <span className="anki-deck-crumb">{activeDeck?.name}</span>
+                    <div className="srs-fsrs-pills">
+                      <span className={`jlpt-badge jlpt-${currentItem.card.jlpt.toLowerCase()}`}>
+                        {currentItem.card.jlpt === 'other' ? 'Other' : currentItem.card.jlpt}
                       </span>
-                    )}
-                    {currentItem.card.schedule.isLeech && (
-                      <span className="leech-pill">
-                        <AlertTriangle size={12} /> Leech ({currentItem.card.schedule.lapses})
+                      <span className="fsrs-pill">
+                        {currentItem.card.kind.toUpperCase()} • {currentItem.card.mode}
                       </span>
-                    )}
-                    {canUndo && (
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        title={isVi ? 'Hoàn tác lượt ôn vừa rồi (Ctrl+Z)' : 'Undo last review (Ctrl+Z)'}
-                        onClick={handleUndoReview}
-                      >
-                        <Undo2 size={14} />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      title={isVi ? 'Ẩn thẻ đến ngày mai — Bury (B)' : 'Bury card until tomorrow (B)'}
-                      onClick={handleBuryCurrent}
-                    >
-                      <EyeOff size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      title={isVi ? 'Chỉnh sửa thẻ này' : 'Edit this card'}
-                      onClick={() => setEditingCard({ ...currentItem.card })}
-                    >
-                      <Edit3 size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn danger-icon-btn"
-                      title={isVi ? 'Xóa vĩnh viễn thẻ này' : 'Permanently delete this card'}
-                      onClick={() => handleDeleteSingleCard(currentItem.card, true)}
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="srs-flashcard">
-                  <div className="srs-card-front">
-                    {currentItem.card.mode === 'cloze' && displayReviewSentence ? (
-                      <>
-                        <div className="srs-front-sentence">
-                          {renderSentenceWithTarget(
-                            displayReviewSentence,
-                            currentItem.card.expression,
-                            !revealed
-                          )}
-                        </div>
-                        {!revealed && currentItem.card.meaning && (
-                          <div className="srs-front-hint">Hint: {currentItem.card.meaning}</div>
-                        )}
-                      </>
-                    ) : currentItem.card.mode === 'sentence' && displayReviewSentence ? (
-                      <>
-                        <div className="srs-front-sentence">
-                          {renderSentenceWithTarget(
-                            displayReviewSentence,
-                            currentItem.card.expression,
-                            false
-                          )}
-                        </div>
-                        <div className="srs-front-target-sub">{currentItem.card.expression}</div>
-                      </>
-                    ) : (
-                      <div className="srs-front-word">{currentItem.card.expression}</div>
-                    )}
-
-                    <div className="srs-audio-row">
-                      <SpeakButton
-                        text={
-                          currentItem.card.mode === 'word'
-                            ? currentItem.card.expression
-                            : displayReviewSentence || currentItem.card.expression
-                        }
-                        reading={currentItem.card.reading}
-                        isSingleWord={currentItem.card.mode === 'word'}
-                        size={15}
-                        className="btn btn-secondary btn-sm"
-                        label={isVi ? 'Nghe phát âm (R)' : 'Play Audio (R)'}
-                        stopLabel={isVi ? 'Dừng phát âm (R)' : 'Stop Audio (R)'}
-                      />
-                      {focusedReviewSentence.trimmed && (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => setExpandFullSentence((v) => !v)}
-                        >
-                          {expandFullSentence
-                            ? isVi
-                              ? 'Thu gọn câu'
-                              : 'Compact clause'
-                            : isVi
-                              ? 'Xem cả đoạn'
-                              : 'Full context'}
-                        </button>
+                      {currentItem.card.schedule.stability > 0 && (
+                        <span className="fsrs-pill" title="FSRS-6 Memory Stability & Retrievability">
+                          S={currentItem.card.schedule.stability.toFixed(1)}d • R=
+                          {currentItem.retrievability}%
+                        </span>
                       )}
-                      {currentItem.card.bookTitle && (
-                        <span className="srs-book-source">📖 {currentItem.card.bookTitle}</span>
+                      {currentItem.card.schedule.isLeech && (
+                        <span className="leech-pill">
+                          <AlertTriangle size={12} /> Leech ({currentItem.card.schedule.lapses})
+                        </span>
                       )}
                     </div>
                   </div>
 
-                  {revealed && (
-                    <div className="srs-card-back">
-                      <div className="srs-back-head">
-                        <span className="srs-back-expr">{currentItem.card.expression}</span>
-                        {currentItem.card.reading && (
-                          <span className="srs-back-reading">【{currentItem.card.reading}】</span>
-                        )}
-                        {currentItem.card.pitch.length > 0 && (
-                          <span className="pitch-pill">
-                            Pitch [{currentItem.card.pitch.join(', ')}]
-                          </span>
-                        )}
-                        <SpeakButton
-                          text={currentItem.card.expression}
-                          reading={currentItem.card.reading}
-                          isSingleWord
-                          size={13}
-                        />
-                      </div>
-
-                      <div className="srs-back-meaning">{currentItem.card.meaning}</div>
-
-                      {displayReviewSentence && (
-                        <div className="srs-back-sentence-box">
-                          <div className="srs-back-jp">
+                  {/* Authentic Centered Anki Card Surface */}
+                  <div className="anki-card-surface">
+                    <div className="anki-card-front">
+                      {currentItem.card.mode === 'cloze' && displayReviewSentence ? (
+                        <>
+                          <div className="anki-front-sentence">
+                            {renderSentenceWithTarget(
+                              displayReviewSentence,
+                              currentItem.card.expression,
+                              !revealed
+                            )}
+                          </div>
+                          {!revealed && currentItem.card.meaning && (
+                            <div className="anki-front-hint">Hint: {currentItem.card.meaning}</div>
+                          )}
+                        </>
+                      ) : currentItem.card.mode === 'sentence' && displayReviewSentence ? (
+                        <>
+                          <div className="anki-front-expression">{currentItem.card.expression}</div>
+                          <div className="anki-front-sentence">
                             {renderSentenceWithTarget(
                               displayReviewSentence,
                               currentItem.card.expression,
                               false
                             )}
-                            <SpeakButton
-                              text={displayReviewSentence}
-                              size={12}
-                              style={{ marginLeft: 8 }}
-                            />
                           </div>
-                          {currentItem.card.sentenceVi && (
-                            <div className="srs-back-vi">🇻🇳 {currentItem.card.sentenceVi}</div>
+                        </>
+                      ) : (
+                        <div className="anki-front-expression">{currentItem.card.expression}</div>
+                      )}
+
+                      <div className="anki-front-tools">
+                        <SpeakButton
+                          text={reviewSpeechText}
+                          reading={currentItem.card.reading}
+                          isSingleWord={
+                            currentItem.card.mode === 'word' || !displayReviewSentence
+                          }
+                          size={14}
+                          className="anki-tool-pill"
+                          label={isVi ? 'Nghe (R)' : 'Audio (R)'}
+                          stopLabel={isVi ? 'Dừng (R)' : 'Stop (R)'}
+                        />
+                        {focusedReviewSentence.trimmed && (
+                          <button
+                            type="button"
+                            className="anki-tool-pill"
+                            onClick={() => setExpandFullSentence((v) => !v)}
+                          >
+                            {expandFullSentence
+                              ? isVi
+                                ? 'Thu gọn câu'
+                                : 'Compact clause'
+                              : isVi
+                                ? 'Xem cả đoạn'
+                                : 'Full context'}
+                          </button>
+                        )}
+                        {currentItem.card.bookTitle && (
+                          <span className="anki-book-tag">📖 {currentItem.card.bookTitle}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    {revealed && (
+                      <div className="anki-card-back">
+                        <hr className="anki-divider" />
+
+                        <div className="anki-back-head">
+                          <span className="anki-back-expr">{currentItem.card.expression}</span>
+                          {currentItem.card.reading && (
+                            <span className="anki-back-reading">
+                              【{currentItem.card.reading}】
+                            </span>
                           )}
-                          {currentItem.card.sentenceEn && (
-                            <div className="srs-back-en">🇬🇧 {currentItem.card.sentenceEn}</div>
+                          {currentItem.card.pitch.length > 0 && (
+                            <span className="pitch-pill">
+                              Pitch [{currentItem.card.pitch.join(', ')}]
+                            </span>
                           )}
+                          <SpeakButton
+                            text={cleanTextForSpeech(currentItem.card.expression)}
+                            reading={currentItem.card.reading}
+                            isSingleWord
+                            size={13}
+                          />
                         </div>
-                      )}
 
-                      {currentItem.card.notes && (
-                        <div className="srs-notes-box">📝 {currentItem.card.notes}</div>
-                      )}
+                        <div className="anki-back-meaning">{currentItem.card.meaning}</div>
 
-                      {currentItem.card.extraExamples.length > 0 && (
-                        <div className="srs-extra-examples">
-                          <div className="popup-sub-heading">
-                            {isVi ? 'Câu ví dụ bổ sung (Tatoeba)' : 'Additional Real Examples'}
-                          </div>
-                          {currentItem.card.extraExamples.slice(0, 2).map((ex, i) => (
-                            <div key={i} className="popup-example-item">
-                              <div className="popup-example-jp">
-                                {ex.jp}
-                                <SpeakButton
-                                  text={ex.jp}
-                                  size={11}
-                                  style={{ marginLeft: 6 }}
-                                />
-                              </div>
-                              {ex.en && <div className="popup-example-en">{ex.en}</div>}
+                        {displayReviewSentence && (
+                          <div className="anki-back-sentence-box">
+                            <div className="anki-back-jp">
+                              {renderSentenceWithTarget(
+                                displayReviewSentence,
+                                currentItem.card.expression,
+                                false
+                              )}
+                              <SpeakButton
+                                text={cleanTextForSpeech(displayReviewSentence)}
+                                size={12}
+                                style={{ marginLeft: 8 }}
+                              />
                             </div>
-                          ))}
+                            {shownSentenceVi && (
+                              <div className="anki-back-vi">🇻🇳 {shownSentenceVi}</div>
+                            )}
+                            {shownSentenceEn && (
+                              <div className="anki-back-en">🇬🇧 {shownSentenceEn}</div>
+                            )}
+                          </div>
+                        )}
+
+                        {currentItem.card.notes && (
+                          <div className="srs-notes-box">📝 {currentItem.card.notes}</div>
+                        )}
+
+                        {currentItem.card.extraExamples.length > 0 && (
+                          <div className="srs-extra-examples">
+                            <div className="popup-sub-heading">
+                              {isVi ? 'Câu ví dụ bổ sung (Tatoeba)' : 'Additional Real Examples'}
+                            </div>
+                            {currentItem.card.extraExamples.slice(0, 2).map((ex, i) => (
+                              <div key={i} className="popup-example-item">
+                                <div className="popup-example-jp">
+                                  {ex.jp}
+                                  <SpeakButton
+                                    text={cleanTextForSpeech(ex.jp)}
+                                    size={11}
+                                    style={{ marginLeft: 6 }}
+                                  />
+                                </div>
+                                {ex.en && <div className="popup-example-en">{ex.en}</div>}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Authentic Anki Pinned Bottom Action Bar: Edit | Counters + Show Answer / Ratings | More ▼ */}
+                <footer className="anki-bottom-bar">
+                  <div className="anki-bottom-left">
+                    <button
+                      type="button"
+                      className="anki-pill-btn"
+                      onClick={() => setEditingCard({ ...currentItem.card })}
+                      title={isVi ? 'Chỉnh sửa thẻ (E)' : 'Edit Card (E)'}
+                    >
+                      {isVi ? 'Sửa (Edit)' : 'Edit'}
+                    </button>
+                  </div>
+
+                  <div className="anki-bottom-center">
+                    <div
+                      className="anki-queue-counters"
+                      title={
+                        isVi
+                          ? 'Mới (Xanh dương) + Đang học (Đỏ) + Cần ôn (Xanh lá)'
+                          : 'New (Blue) + Learning (Red) + Review (Green)'
+                      }
+                    >
+                      <span
+                        className={`anki-q-new ${
+                          currentItem.card.schedule.state === 'new' ? 'active' : ''
+                        }`}
+                      >
+                        {queueBreakdown.qNew}
+                      </span>
+                      <span className="anki-q-sep">+</span>
+                      <span
+                        className={`anki-q-learn ${
+                          currentItem.card.schedule.state === 'learning' ||
+                          currentItem.card.schedule.state === 'relearning'
+                            ? 'active'
+                            : ''
+                        }`}
+                      >
+                        {queueBreakdown.qLearn}
+                      </span>
+                      <span className="anki-q-sep">+</span>
+                      <span
+                        className={`anki-q-rev ${
+                          currentItem.card.schedule.state === 'review' ? 'active' : ''
+                        }`}
+                      >
+                        {queueBreakdown.qRev}
+                      </span>
+                    </div>
+
+                    {!revealed ? (
+                      <button
+                        type="button"
+                        className="anki-show-answer-btn"
+                        onClick={() => setRevealed(true)}
+                      >
+                        {isVi ? 'Show Answer' : 'Show Answer'}
+                      </button>
+                    ) : passFailMode ? (
+                      <div className="anki-rating-row anki-rating-passfail">
+                        <button
+                          type="button"
+                          className="anki-rate-btn anki-rate-again"
+                          onClick={() => handleRate(1)}
+                        >
+                          <span className="anki-rate-int">{currentItem.previews[1]}</span>
+                          <span className="anki-rate-label">
+                            {isVi ? 'Fail (1)' : 'Fail'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          className="anki-rate-btn anki-rate-good"
+                          onClick={() => handleRate(3)}
+                        >
+                          <span className="anki-rate-int">{currentItem.previews[3]}</span>
+                          <span className="anki-rate-label">
+                            {isVi ? 'Pass (Space)' : 'Pass'}
+                          </span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="anki-rating-row">
+                        <button
+                          type="button"
+                          className="anki-rate-btn anki-rate-again"
+                          onClick={() => handleRate(1)}
+                        >
+                          <span className="anki-rate-int">{currentItem.previews[1]}</span>
+                          <span className="anki-rate-label">Again</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="anki-rate-btn anki-rate-hard"
+                          onClick={() => handleRate(2)}
+                        >
+                          <span className="anki-rate-int">{currentItem.previews[2]}</span>
+                          <span className="anki-rate-label">Hard</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="anki-rate-btn anki-rate-good"
+                          onClick={() => handleRate(3)}
+                        >
+                          <span className="anki-rate-int">{currentItem.previews[3]}</span>
+                          <span className="anki-rate-label">Good</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="anki-rate-btn anki-rate-easy"
+                          onClick={() => handleRate(4)}
+                        >
+                          <span className="anki-rate-int">{currentItem.previews[4]}</span>
+                          <span className="anki-rate-label">Easy</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="anki-bottom-right">
+                    <div className="anki-more-wrap">
+                      <button
+                        type="button"
+                        className="anki-pill-btn"
+                        onClick={() => setMoreMenuOpen((v) => !v)}
+                      >
+                        <span>More</span>
+                        <ChevronDown size={13} />
+                      </button>
+
+                      {moreMenuOpen && (
+                        <div className="anki-more-menu" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMoreMenuOpen(false);
+                              if (reviewSpeechText) {
+                                toggleJapaneseAudio(reviewSpeechText, {
+                                  reading: currentItem.card.reading,
+                                  isSingleWord:
+                                    currentItem.card.mode === 'word' || !displayReviewSentence,
+                                });
+                              }
+                            }}
+                          >
+                            <Volume2 size={14} />
+                            <span>{isVi ? 'Phát âm câu (R)' : 'Replay Audio (R)'}</span>
+                          </button>
+
+                          {canUndo && (
+                            <button type="button" onClick={handleUndoReview}>
+                              <Undo2 size={14} />
+                              <span>{isVi ? 'Hoàn tác (Ctrl+Z)' : 'Undo Review (Ctrl+Z)'}</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onUpdateSettings?.({ passFailMode: !passFailMode });
+                              setMoreMenuOpen(false);
+                            }}
+                          >
+                            <Sliders size={14} />
+                            <span>
+                              PassFail 2: {passFailMode ? 'ON (2 nút)' : 'OFF (4 nút)'}
+                            </span>
+                          </button>
+
+                          <button type="button" onClick={handleBuryCurrent}>
+                            <EyeOff size={14} />
+                            <span>{isVi ? 'Ẩn đến ngày mai (Bury -)' : 'Bury Card (-)'}</span>
+                          </button>
+
+                          <button type="button" onClick={handleSuspendCurrent}>
+                            <PauseCircle size={14} />
+                            <span>{isVi ? 'Tạm đình chỉ (Suspend @)' : 'Suspend Card (@)'}</span>
+                          </button>
+
+                          <hr />
+
+                          <button
+                            type="button"
+                            className="danger-item"
+                            onClick={() => {
+                              setMoreMenuOpen(false);
+                              handleDeleteSingleCard(currentItem.card, true);
+                            }}
+                          >
+                            <Trash2 size={14} />
+                            <span>{isVi ? 'Xóa vĩnh viễn thẻ' : 'Delete Card Permanently'}</span>
+                          </button>
                         </div>
                       )}
                     </div>
-                  )}
-                </div>
-
-                {!revealed ? (
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-lg srs-reveal-btn"
-                    onClick={() => setRevealed(true)}
-                  >
-                    {isVi ? 'Hiện đáp án (Space)' : 'Show Answer (Space)'}
-                  </button>
-                ) : (
-                  <div className="srs-rating-grid">
-                    <button type="button" className="rate-btn rate-again" onClick={() => handleRate(1)}>
-                      <span className="rate-key">1</span>
-                      <strong>{isVi ? 'Quên (Again)' : 'Again'}</strong>
-                      <span className="rate-int">{currentItem.previews[1]}</span>
-                    </button>
-                    <button type="button" className="rate-btn rate-hard" onClick={() => handleRate(2)}>
-                      <span className="rate-key">2</span>
-                      <strong>{isVi ? 'Khó (Hard)' : 'Hard'}</strong>
-                      <span className="rate-int">{currentItem.previews[2]}</span>
-                    </button>
-                    <button type="button" className="rate-btn rate-good" onClick={() => handleRate(3)}>
-                      <span className="rate-key">3</span>
-                      <strong>{isVi ? 'Nhớ tốt (Good)' : 'Good'}</strong>
-                      <span className="rate-int">{currentItem.previews[3]}</span>
-                    </button>
-                    <button type="button" className="rate-btn rate-easy" onClick={() => handleRate(4)}>
-                      <span className="rate-key">4</span>
-                      <strong>{isVi ? 'Rất dễ (Easy)' : 'Easy'}</strong>
-                      <span className="rate-int">{currentItem.previews[4]}</span>
-                    </button>
                   </div>
-                )}
-              </div>
+                </footer>
+              </>
             )}
           </div>
         )}
 
-        {/* ======================== CARD BROWSER VIEW ======================== */}
+        {/* ======================== ADVANCED CARD BROWSER VIEW ======================== */}
         {subView === 'browse' && (
           <div className="srs-container">
             <div className="srs-browse-toolbar">
@@ -952,8 +1446,8 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                       ? 'Bỏ chọn tất cả'
                       : 'Deselect All'
                     : isVi
-                      ? `Chọn tất cả (${filteredBrowseCards.length})`
-                      : `Select All (${filteredBrowseCards.length})`}
+                      ? `Chọn (${filteredBrowseCards.length})`
+                      : `Select (${filteredBrowseCards.length})`}
                 </span>
               </button>
 
@@ -961,7 +1455,9 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                 <Search size={14} />
                 <input
                   type="text"
-                  placeholder={isVi ? 'Tìm thẻ theo từ, nghĩa, câu JP/VI/EN...' : 'Search cards...'}
+                  placeholder={
+                    isVi ? 'Tìm theo từ, nghĩa, câu JP/VI/EN, tên sách...' : 'Search cards, book...'
+                  }
                   value={browseSearch}
                   onChange={(e) => setBrowseSearch(e.target.value)}
                 />
@@ -985,21 +1481,82 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
               <select
                 className="select-input"
                 value={browseFilter}
-                onChange={(e) =>
-                  setBrowseFilter(
-                    e.target.value as 'all' | 'vocab' | 'grammar' | 'leech' | 'suspended'
-                  )
-                }
+                onChange={(e) => setBrowseFilter(e.target.value as BrowseFilter)}
               >
                 <option value="all">{isVi ? 'Tất cả thẻ' : 'All Cards'}</option>
                 <option value="vocab">Vocab</option>
                 <option value="grammar">Grammar</option>
+                <option value="new">{isVi ? 'Mới (New)' : 'New'}</option>
+                <option value="learning">{isVi ? 'Đang học (Learning)' : 'Learning'}</option>
+                <option value="young">{isVi ? 'Trẻ (<21d Young)' : 'Young (<21d)'}</option>
+                <option value="mature">{isVi ? 'Thuộc sâu (≥21d Mature)' : 'Mature (≥21d)'}</option>
                 <option value="leech">Leeches ⚠</option>
                 <option value="suspended">{isVi ? 'Đã tạm ẩn' : 'Suspended'}</option>
+                <option value="long">
+                  {isVi ? `Câu dài >50 ký tự (${longCardCount})` : `Long >50 chars (${longCardCount})`}
+                </option>
               </select>
+
+              <div className="adv-sort-wrap">
+                <ArrowUpDown size={13} />
+                <select
+                  className="select-input"
+                  value={browseSort}
+                  onChange={(e) => setBrowseSort(e.target.value as BrowseSort)}
+                  title="Advanced Browser Sort"
+                >
+                  <option value="created-desc">{isVi ? 'Mới thêm nhất' : 'Newest First'}</option>
+                  <option value="due-asc">{isVi ? 'Đến hạn sớm nhất (Due)' : 'Due Soonest'}</option>
+                  <option value="retrievability-asc">
+                    {isVi ? 'Dễ quên nhất (R% ↑)' : 'Lowest R% First'}
+                  </option>
+                  <option value="stability-desc">
+                    {isVi ? 'Độ bền cao nhất (S ↓)' : 'Highest Stability (S)'}
+                  </option>
+                  <option value="stability-asc">
+                    {isVi ? 'Độ bền thấp nhất (S ↑)' : 'Lowest Stability (S)'}
+                  </option>
+                  <option value="difficulty-desc">
+                    {isVi ? 'Độ khó cao nhất (D ↓)' : 'Highest Difficulty (D)'}
+                  </option>
+                  <option value="lapses-desc">
+                    {isVi ? 'Hay quên nhất (Lapses ↓)' : 'Most Lapses'}
+                  </option>
+                  <option value="reps-desc">{isVi ? 'Ôn nhiều nhất (Reps ↓)' : 'Most Reps'}</option>
+                  <option value="jlpt-asc">JLPT N5 → N1</option>
+                  <option value="sentence-len-desc">
+                    {isVi ? 'Câu dài nhất trước' : 'Longest Sentence First'}
+                  </option>
+                </select>
+              </div>
+
+              {longCardCount > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={trimmingBusy}
+                  onClick={() => handleTrimLongCards(false)}
+                  title={
+                    isVi
+                      ? 'Rút gọn tất cả thẻ câu dài (>50 ký tự) về 1 mệnh đề ngắn gọn & đồng bộ lại bản dịch'
+                      : 'Trim all cards with >50-char sentences into concise clauses & sync translations'
+                  }
+                >
+                  <Scissors size={14} />
+                  <span>
+                    {trimmingBusy
+                      ? isVi
+                        ? 'Đang rút gọn...'
+                        : 'Trimming...'
+                      : isVi
+                        ? `Rút gọn ${longCardCount} thẻ dài`
+                        : `Trim ${longCardCount} long`}
+                  </span>
+                </button>
+              )}
             </div>
 
-            {/* Bulk Selection Action Bar for Permanent Delete / Move / Suspend */}
+            {/* Bulk Selection Action Bar */}
             {selectedCardIds.size > 0 && (
               <div className="srs-bulk-bar">
                 <div className="bulk-count-label">
@@ -1039,10 +1596,29 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
+                    disabled={trimmingBusy}
+                    onClick={() => handleTrimLongCards(true)}
+                  >
+                    <Scissors size={14} />
+                    <span>{isVi ? 'Rút gọn câu' : 'Trim Sentences'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
                     onClick={() => handleBulkSuspend(true)}
                   >
                     <PauseCircle size={14} />
                     <span>{isVi ? 'Tạm ẩn' : 'Suspend'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => handleBulkSuspend(false)}
+                  >
+                    <Play size={14} />
+                    <span>{isVi ? 'Bỏ ẩn' : 'Unsuspend'}</span>
                   </button>
 
                   <button
@@ -1073,12 +1649,16 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
               {filteredBrowseCards.length === 0 ? (
                 <div className="sidebar-empty">
                   {isVi
-                    ? 'Chưa có thẻ nào. Hãy bấm nút "+ Deck" khi đọc EPUB (Shift+Quét, tab Vocab hoặc Grammar)!'
-                    : 'No cards yet. Click "+ Deck" while reading EPUBs (Shift+Hover, Vocab, or Grammar)!'}
+                    ? 'Chưa có thẻ nào khớp bộ lọc. Hãy bấm nút "+ Deck" khi đọc EPUB!'
+                    : 'No cards match this filter. Click "+ Deck" while reading EPUBs!'}
                 </div>
               ) : (
                 filteredBrowseCards.map((c) => {
                   const checked = selectedCardIds.has(c.id);
+                  const rPct = estimateCardR(c);
+                  const browseSnippet = c.sentenceJp
+                    ? extractFocusedSentence(c.sentenceJp, c.expression, 50).text
+                    : '';
                   return (
                     <div
                       key={c.id}
@@ -1104,10 +1684,20 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                           <span className="fsrs-pill">
                             {c.schedule.state} • {c.schedule.scheduledDays}d
                           </span>
+                          {c.schedule.stability > 0 && (
+                            <span className="fsrs-pill">
+                              S={c.schedule.stability.toFixed(1)}d • D=
+                              {c.schedule.difficulty.toFixed(1)}
+                              {rPct !== null ? ` • R=${rPct}%` : ''}
+                            </span>
+                          )}
+                          <span className="fsrs-pill">
+                            Reps:{c.schedule.reps} / L:{c.schedule.lapses}
+                          </span>
                           {c.schedule.isLeech && <span className="leech-pill">Leech</span>}
                         </div>
                         <div className="grammar-meaning">{c.meaning}</div>
-                        {c.sentenceJp && <div className="srs-browse-sent">{c.sentenceJp}</div>}
+                        {browseSnippet && <div className="srs-browse-sent">{browseSnippet}</div>}
                         {c.sentenceVi && <div className="srs-browse-sub">🇻🇳 {c.sentenceVi}</div>}
                       </div>
 
@@ -1135,8 +1725,9 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                           <Edit3 size={15} />
                         </button>
                         <SpeakButton
-                          text={c.sentenceJp || c.expression}
+                          text={cleanTextForSpeech(browseSnippet || c.expression)}
                           reading={c.reading}
+                          isSingleWord={!browseSnippet}
                           size={15}
                           className="icon-btn"
                           title={isVi ? 'Nghe / Dừng phát âm' : 'Play / Stop audio'}
@@ -1182,7 +1773,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
           </div>
         )}
 
-        {/* ======================== RETENTION ANALYTICS VIEW ======================== */}
+        {/* ======================== TRUE RETENTION & ANALYTICS VIEW ======================== */}
         {subView === 'analytics' && analytics && (
           <div className="srs-container">
             <div className="srs-hero-stats">
@@ -1211,6 +1802,69 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                 </div>
               </div>
             </div>
+
+            {/* Official Anki True Retention Add-on Matrix */}
+            {analytics.trueRetentionTable && analytics.trueRetentionTable.length > 0 && (
+              <div className="analytics-panel">
+                <div className="tr-panel-head">
+                  <h3>True Retention (Anki Add-on Matrix)</h3>
+                  {activeDeck && (
+                    <span className="fsrs-pill">
+                      FSRS-6 Target: {Math.round(activeDeck.params.desiredRetention * 100)}%
+                    </span>
+                  )}
+                </div>
+                <div className="tr-table-scroll">
+                  <table className="tr-table">
+                    <thead>
+                      <tr>
+                        <th>{isVi ? 'Khoảng thời gian' : 'Period'}</th>
+                        <th>{isVi ? 'Đạt (Pass)' : 'Passed'}</th>
+                        <th>{isVi ? 'Quên (Fail)' : 'Failed'}</th>
+                        <th>Young (&lt;21d)</th>
+                        <th>Mature (≥21d)</th>
+                        <th>True Retention</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {analytics.trueRetentionTable.map((row) => {
+                        const targetPct = Math.round(
+                          (activeDeck?.params.desiredRetention ?? 0.9) * 100
+                        );
+                        const rate = row.total.rate;
+                        const statusCls =
+                          rate === null
+                            ? ''
+                            : rate >= targetPct
+                              ? 'tr-good'
+                              : rate >= targetPct - 6
+                                ? 'tr-warn'
+                                : 'tr-low';
+                        const labelMap = {
+                          today: isVi ? 'Hôm nay' : 'Today',
+                          yesterday: isVi ? 'Hôm qua' : 'Yesterday',
+                          week: isVi ? '7 ngày qua' : 'Past Week',
+                          month: isVi ? '30 ngày qua' : 'Past Month',
+                          all: isVi ? 'Toàn bộ' : 'All Time',
+                        };
+                        return (
+                          <tr key={row.key}>
+                            <td className="tr-period">{labelMap[row.key]}</td>
+                            <td className="tr-pass">{row.total.passed}</td>
+                            <td className="tr-fail">{row.total.failed}</td>
+                            <td>{formatRetentionCell(row.young)}</td>
+                            <td>{formatRetentionCell(row.mature)}</td>
+                            <td className={`tr-total ${statusCls}`}>
+                              {rate === null ? '—' : `${rate.toFixed(1)}%`}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
 
             <div className="analytics-panel">
               <h3>{isVi ? 'Tiến độ làm chủ JLPT trong Deck' : 'JLPT Deck Mastery Progress'}</h3>
@@ -1282,7 +1936,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
         )}
       </main>
 
-      {/* ======================== FULL DECK EDIT MODAL ======================== */}
+      {/* ======================== FULL DECK EDIT MODAL (FSRS-6 + AutoReorder) ======================== */}
       {editingDeck && (
         <div
           className="modal-backdrop"
@@ -1293,7 +1947,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
         >
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>{isVi ? 'Chỉnh sửa Deck & Cấu hình FSRS-6 (Anki 25.07+)' : 'Edit Deck & FSRS-6 Settings'}</h2>
+              <h2>{isVi ? 'Cài đặt Deck & FSRS-6 (Anki 25.07+)' : 'Deck Options & FSRS-6'}</h2>
               <button
                 type="button"
                 className="icon-btn"
@@ -1324,6 +1978,42 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                   value={editingDeck.description}
                   onChange={(e) => setEditingDeck({ ...editingDeck, description: e.target.value })}
                 />
+              </div>
+
+              <div className="setting-row">
+                <label>
+                  {isVi
+                    ? 'AutoReorder (Thứ tự ưu tiên thẻ mới — Add-on Anki)'
+                    : 'AutoReorder (New Card Queue Priority)'}
+                </label>
+                <select
+                  className="select-input"
+                  value={editingDeck.params.autoReorderMode || 'created'}
+                  onChange={(e) =>
+                    setEditingDeck({
+                      ...editingDeck,
+                      params: {
+                        ...editingDeck.params,
+                        autoReorderMode: e.target.value as AutoReorderMode,
+                      },
+                    })
+                  }
+                >
+                  <option value="created">
+                    {isVi ? 'Thứ tự thêm thẻ (Mặc định)' : 'Mining Order (Default)'}
+                  </option>
+                  <option value="jlpt-asc">
+                    {isVi ? 'JLPT N5 → N1 (Ưu tiên từ dễ / cốt lõi)' : 'JLPT N5 → N1 (Core First)'}
+                  </option>
+                  <option value="shortest-sentence">
+                    {isVi ? 'Câu ngắn i+1 trước (Dễ nhớ nhanh)' : 'Shortest i+1 Sentence First'}
+                  </option>
+                  <option value="common-first">
+                    {isVi
+                      ? 'Từ phổ biến + câu ngắn (Tối ưu Immersion)'
+                      : 'Common JLPT + Short Sentence'}
+                  </option>
+                </select>
               </div>
 
               <div className="setting-row">
@@ -1403,7 +2093,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
               <div className="setting-row">
                 <label>
                   {isVi
-                    ? '21 tham số FSRS-6 (tùy chọn — có thể dán trực tiếp từ Anki Deck Options)'
+                    ? '21 tham số FSRS-6 (tùy chọn — dán trực tiếp từ Anki Deck Options)'
                     : 'FSRS-6 21 Parameters (optional — paste directly from Anki Deck Options)'}
                 </label>
                 <textarea
@@ -1437,6 +2127,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                     dailyReviewLimit: editingDeck.dailyReviewLimit,
                     desiredRetention: editingDeck.params.desiredRetention,
                     leechThreshold: editingDeck.params.leechThreshold,
+                    autoReorderMode: editingDeck.params.autoReorderMode || 'created',
                     ...(parsedWeights && parsedWeights.length === 21
                       ? { weights: parsedWeights }
                       : {}),

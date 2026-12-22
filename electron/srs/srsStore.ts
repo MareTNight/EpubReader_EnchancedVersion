@@ -7,6 +7,7 @@ import {
   DEFAULT_FSRS_PARAMS,
   previewAllRatings,
   scheduleReview,
+  type AutoReorderMode,
   type FsrsCardSchedule,
   type FsrsParams,
   type Rating,
@@ -58,10 +59,25 @@ export interface SrsReviewLog {
   reviewedAt: number;
   elapsedDays: number;
   scheduledDays: number;
+  prevIntervalDays?: number;
   prevState: string;
   newState: string;
   retrievability: number;
   durationMs: number;
+}
+
+export interface TrueRetentionBucket {
+  passed: number;
+  failed: number;
+  total: number;
+  rate: number | null;
+}
+
+export interface TrueRetentionPeriod {
+  key: 'today' | 'yesterday' | 'week' | 'month' | 'all';
+  young: TrueRetentionBucket;
+  mature: TrueRetentionBucket;
+  total: TrueRetentionBucket;
 }
 
 export interface DeckSummary extends SrsDeck {
@@ -87,6 +103,7 @@ export interface RetentionAnalytics {
   trueRetention7d: number;
   trueRetention30d: number;
   trueRetentionAll: number;
+  trueRetentionTable: TrueRetentionPeriod[];
   avgRetrievability: number;
   streakDays: number;
   jlptMastery: Record<JlptLevel, { total: number; mature: number; learning: number }>;
@@ -251,6 +268,7 @@ export class SrsStore {
       weights?: number[];
       learningStepsMin?: number[];
       relearningStepsMin?: number[];
+      autoReorderMode?: AutoReorderMode;
     }
   ): SrsDeck | null {
     const idx = this.decks.findIndex((d) => d.id === deckId);
@@ -278,6 +296,7 @@ export class SrsStore {
         ...(Array.isArray(patch.relearningStepsMin) && patch.relearningStepsMin.length > 0
           ? { relearningStepsMin: patch.relearningStepsMin }
           : {}),
+        ...(patch.autoReorderMode !== undefined ? { autoReorderMode: patch.autoReorderMode } : {}),
       },
     };
     this.decks[idx] = updated;
@@ -523,13 +542,31 @@ export class SrsStore {
       .slice(0, remainingReviewQuota);
 
     const remainingNewQuota = Math.max(0, (targetDeck?.dailyNewLimit ?? 20) - introducedToday);
+    const jlptOrder: Record<JlptLevel, number> = { N5: 1, N4: 2, N3: 3, N2: 4, N1: 5, other: 6 };
+    const reorderMode: AutoReorderMode = params.autoReorderMode || 'created';
     const news = pool
       .filter(
         (c) =>
           c.schedule.state === 'new' &&
           (!c.schedule.buriedUntil || c.schedule.buriedUntil <= todayStart)
       )
-      .sort((a, b) => a.createdAt - b.createdAt)
+      .sort((a, b) => {
+        if (reorderMode === 'jlpt-asc') {
+          const d = (jlptOrder[a.jlpt] || 6) - (jlptOrder[b.jlpt] || 6);
+          return d !== 0 ? d : a.createdAt - b.createdAt;
+        }
+        if (reorderMode === 'shortest-sentence') {
+          const la = a.sentenceJp ? a.sentenceJp.length : 999;
+          const lb = b.sentenceJp ? b.sentenceJp.length : 999;
+          return la !== lb ? la - lb : (jlptOrder[a.jlpt] || 6) - (jlptOrder[b.jlpt] || 6);
+        }
+        if (reorderMode === 'common-first') {
+          const sa = (jlptOrder[a.jlpt] || 6) * 20 + Math.min(80, a.sentenceJp.length || 40);
+          const sb = (jlptOrder[b.jlpt] || 6) * 20 + Math.min(80, b.sentenceJp.length || 40);
+          return sa !== sb ? sa - sb : a.createdAt - b.createdAt;
+        }
+        return a.createdAt - b.createdAt;
+      })
       .slice(0, remainingNewQuota);
 
     const ordered = [...learning, ...reviews, ...news];
@@ -608,6 +645,7 @@ export class SrsStore {
       reviewedAt: now,
       elapsedDays: outcome.schedule.elapsedDays,
       scheduledDays: outcome.schedule.scheduledDays,
+      prevIntervalDays: prevScheduleSnapshot.scheduledDays,
       prevState,
       newState: outcome.schedule.state,
       retrievability: prevR,
@@ -701,6 +739,44 @@ export class SrsStore {
     const reviewedToday = logs.filter((l) => l.reviewedAt >= todayStart).length;
 
     // True Retention = % of review-state cards answered Hard/Good/Easy (rating >= 2)
+    const buildBucket = (subset: SrsReviewLog[]): TrueRetentionBucket => {
+      const passed = subset.filter((l) => l.rating >= 2).length;
+      const total = subset.length;
+      const failed = total - passed;
+      return {
+        passed,
+        failed,
+        total,
+        rate: total > 0 ? Math.round((passed / total) * 1000) / 10 : null,
+      };
+    };
+
+    const buildPeriod = (
+      key: TrueRetentionPeriod['key'],
+      fromTs: number,
+      toTs: number
+    ): TrueRetentionPeriod => {
+      const rev = logs.filter(
+        (l) => l.prevState === 'review' && l.reviewedAt >= fromTs && l.reviewedAt < toTs
+      );
+      const young = rev.filter((l) => (l.prevIntervalDays ?? l.elapsedDays ?? 0) < 21);
+      const mature = rev.filter((l) => (l.prevIntervalDays ?? l.elapsedDays ?? 0) >= 21);
+      return {
+        key,
+        young: buildBucket(young),
+        mature: buildBucket(mature),
+        total: buildBucket(rev),
+      };
+    };
+
+    const trueRetentionTable: TrueRetentionPeriod[] = [
+      buildPeriod('today', todayStart, now + 1),
+      buildPeriod('yesterday', todayStart - 86_400_000, todayStart),
+      buildPeriod('week', now - 7 * 86_400_000, now + 1),
+      buildPeriod('month', now - 30 * 86_400_000, now + 1),
+      buildPeriod('all', 0, now + 1),
+    ];
+
     const calcRetention = (sinceTs: number) => {
       const subset = logs.filter((l) => l.reviewedAt >= sinceTs && l.prevState === 'review');
       if (subset.length === 0) return 100;
@@ -791,6 +867,7 @@ export class SrsStore {
       trueRetention7d: calcRetention(now - 7 * 86_400_000),
       trueRetention30d: calcRetention(now - 30 * 86_400_000),
       trueRetentionAll: calcRetention(0),
+      trueRetentionTable,
       avgRetrievability,
       streakDays,
       jlptMastery,
