@@ -377,25 +377,43 @@ export class CoreVocabEngine {
         let matchedEntry: RawVocabTuple | null = null;
         let consumedTokens = 1;
 
-        if (i + 1 < tokens.length && CONTENT_POS.has(tok.pos)) {
-          const next = tokens[i + 1];
-          if (
-            CONTENT_POS.has(next.pos) &&
-            !(tok.pos === '名詞' && SKIP_NOUN_SUBPOS.has(tok.pos_detail_1)) &&
-            next.pos !== '記号'
-          ) {
-            const nextBasic = next.basic_form && next.basic_form !== '*' ? next.basic_form : next.surface_form;
-            const compoundBasic = tok.surface_form + nextBasic;
-            const compoundSurf = tok.surface_form + next.surface_form;
-            const compoundReading =
-              tok.reading && next.reading ? katakanaToHiragana(tok.reading + next.reading) : undefined;
+        // Try 3-token then 2-token compound words first (e.g. 放課+後 -> 放課後, 小学+生 -> 小学生, 職員+室 -> 職員室)
+        const canStartCompound =
+          (CONTENT_POS.has(tok.pos) && !(tok.pos === '名詞' && SKIP_NOUN_SUBPOS.has(tok.pos_detail_1))) ||
+          tok.pos === '接頭詞';
 
-            const hits =
+        if (canStartCompound) {
+          for (const span of [3, 2]) {
+            if (i + span > tokens.length) continue;
+            const slice = tokens.slice(i, i + span);
+            const allValidParts = slice.every(
+              (t, idx) =>
+                t.pos !== '記号' &&
+                HAS_JP_RE.test(t.surface_form) &&
+                (idx === 0 || CONTENT_POS.has(t.pos) || t.pos === '名詞' || t.pos_detail_1 === '接尾')
+            );
+            if (!allValidParts) continue;
+
+            const last = slice[slice.length - 1];
+            const lastBasic = last.basic_form && last.basic_form !== '*' ? last.basic_form : last.surface_form;
+            const compoundSurf = slice.map((t) => t.surface_form).join('');
+            const compoundBasic =
+              slice
+                .slice(0, -1)
+                .map((t) => t.surface_form)
+                .join('') + lastBasic;
+            const compoundReading = slice.every((t) => t.reading)
+              ? katakanaToHiragana(slice.map((t) => t.reading).join(''))
+              : undefined;
+
+            const hit =
+              this.findBestEntries(compoundSurf, compoundReading, 1)[0] ||
               this.findBestEntries(compoundBasic, compoundReading, 1)[0] ||
-              this.findBestEntries(compoundSurf, compoundReading, 1)[0];
-            if (hits && (hits[4] === 1 || hits[5] || KANJI_RE.test(hits[1]))) {
-              matchedEntry = hits;
-              consumedTokens = 2;
+              this.findBestEntries(compoundSurf, undefined, 1)[0];
+            if (hit && (hit[4] === 1 || hit[5] || KANJI_RE.test(hit[1]))) {
+              matchedEntry = hit;
+              consumedTokens = span;
+              break;
             }
           }
         }

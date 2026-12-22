@@ -20,6 +20,7 @@ import type {
 } from '../types';
 import { useT } from '../i18n';
 import { SpeakButton } from './SpeakButton';
+import { extractFocusedSentence } from '../utils/contextSnippet';
 
 interface VocabTabProps {
   settings: AppSettings;
@@ -199,12 +200,15 @@ export const VocabTab: React.FC<VocabTabProps> = ({
           {activeVocab.occurrences.length > 0 && (
             <div className="detail-section-box">
               <div className="popup-sub-heading">{t('inThisPageHeading')}</div>
-              {activeVocab.occurrences.map((occ, idx) => (
-                <div key={idx} className="context-quote">
-                  {highlightTerm(occ.sentenceText, occ.surface)}
-                  <SpeakButton text={occ.sentenceText} size={12} style={{ marginLeft: 6 }} />
-                </div>
-              ))}
+              {activeVocab.occurrences.map((occ, idx) => {
+                const snippet = extractFocusedSentence(occ.sentenceText, occ.surface, 50).text;
+                return (
+                  <div key={idx} className="context-quote">
+                    {highlightTerm(snippet, occ.surface)}
+                    <SpeakButton text={snippet} size={12} style={{ marginLeft: 6 }} />
+                  </div>
+                );
+              })}
             </div>
           )}
 

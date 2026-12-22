@@ -15,6 +15,7 @@ import { SrsDeckView } from './components/SrsDeckView';
 import { CustomBackgroundLayer } from './components/CustomBackgroundLayer';
 import { Live2DCompanion } from './components/Live2DCompanion';
 import { AudioControlBar } from './components/AudioControlBar';
+import { extractFocusedSentence } from './utils/contextSnippet';
 
 const FALLBACK_SETTINGS: AppSettings = {
   language: 'vi',
@@ -156,13 +157,18 @@ export const App: React.FC = () => {
     extraExamples?: Array<{ jp: string; en: string }>;
     bookTitle?: string;
   }) => {
-    // Auto-fetch Vietnamese / English translation of the mined book sentence cleanly
+    // Focus long novel paragraphs onto the natural clause around the target word (~22–50 chars)
+    const focusedSentenceJp = input.sentenceJp
+      ? extractFocusedSentence(input.sentenceJp, input.expression, 50).text
+      : '';
+
+    // Auto-fetch Vietnamese / English translation of the focused book sentence cleanly
     let sentenceEn = '';
     let sentenceVi = '';
-    if (input.sentenceJp && input.sentenceJp.trim().length > 0) {
+    if (focusedSentenceJp.length > 0) {
       try {
         const lang = settings.translationTargetLang || 'vi';
-        const tr = await window.desktopApi.translateParagraph(input.sentenceJp, lang);
+        const tr = await window.desktopApi.translateParagraph(focusedSentenceJp, lang);
         sentenceVi = tr.translatedVi || (lang === 'vi' ? tr.translatedText : '');
         sentenceEn = tr.translatedEn || (lang === 'en' ? tr.translatedText : '');
       } catch {
@@ -179,7 +185,7 @@ export const App: React.FC = () => {
       jlpt: input.jlpt,
       pitch: input.pitch,
       meaning: input.meaning,
-      sentenceJp: input.sentenceJp,
+      sentenceJp: focusedSentenceJp,
       sentenceEn,
       sentenceVi,
       extraExamples: input.extraExamples,

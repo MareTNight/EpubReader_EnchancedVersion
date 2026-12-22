@@ -5,6 +5,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { OfflineGrammarEngine } from '../electron/grammar/grammarEngine';
 import { OfflineVocabEngine } from '../electron/grammar/vocabEngine';
 import { ParagraphTranslator } from '../electron/translation/translator';
+import { extractFocusedSentence } from '../src/utils/contextSnippet';
 
 const ROOT = path.resolve(__dirname, '..');
 const VOCAB_BUNDLE = path.join(ROOT, 'resources', 'dictionaries', 'vocab-bundle.json.gz');
@@ -104,4 +105,24 @@ describe('Offline Vocab Engine (JMdict + Tatoeba + JLPT + Kanjium + KANJIDIC2) &
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }, 25_000);
+
+  it('trims overly long multi-clause sentences into focused clauses and preserves 放課後 / 職員室 / 小学生 compounds', () => {
+    const longSentence =
+      '小学生なりの小さな手をきちんとあげ、立ちあがってそう言ったら、放課後、職員室に来なさいと言われた上に、校庭もちゃんと走らされてしまったことについて、私、小柳奈ノ花は納得がいっていません。';
+
+    const focused = extractFocusedSentence(longSentence, '放課後', 50);
+    expect(focused.trimmed).toBe(true);
+    expect(focused.text).toContain('放課後');
+    expect(focused.text.length).toBeLessThanOrEqual(52);
+    expect(focused.text).not.toContain('小柳奈ノ花');
+
+    const res = vocabEngine.analyzePageVocab(
+      [{ index: 0, text: longSentence, pageStart: 0 }],
+      grammarEngine.getTokenizer()
+    );
+    const headwords = res.vocabItems.map((v) => v.headword);
+    expect(headwords).toContain('放課後');
+    expect(headwords).toContain('職員室');
+    expect(headwords).toContain('小学生');
+  });
 });

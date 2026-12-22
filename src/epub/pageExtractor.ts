@@ -1,4 +1,5 @@
 import type { AnalyzePageSentenceInput, JlptLevel } from '../types';
+import { extractFocusedSentence } from '../utils/contextSnippet';
 
 export interface CharDomPosition {
   node: Text;
@@ -293,13 +294,14 @@ export function scanTextAtPoint(
   const textSlice = fullBlock.slice(targetIdx, targetIdx + maxChars);
   const positions = blockPositions.slice(targetIdx, targetIdx + maxChars);
 
-  // Extract surrounding sentence from the block
+  // Extract surrounding sentence from the block, trimming overly long multi-clause novel paragraphs
   let sStart = targetIdx;
   while (sStart > 0 && !/[。！？!?\n]/.test(fullBlock[sStart - 1])) sStart--;
   let sEnd = targetIdx;
   while (sEnd < fullBlock.length && !/[。！？!?\n]/.test(fullBlock[sEnd])) sEnd++;
   if (sEnd < fullBlock.length) sEnd++;
-  const contextSentence = fullBlock.slice(sStart, sEnd).trim();
+  const rawSentence = fullBlock.slice(sStart, sEnd).trim();
+  const contextSentence = extractFocusedSentence(rawSentence, textSlice.slice(0, 4), 50).text;
 
   return {
     textSlice,

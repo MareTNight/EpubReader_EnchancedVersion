@@ -36,6 +36,7 @@ import type {
   SrsRating,
 } from '../types';
 import { playJapaneseAudio, stopJapaneseAudio, toggleJapaneseAudio } from '../utils/audioPlayer';
+import { extractFocusedSentence } from '../utils/contextSnippet';
 import { SpeakButton } from './SpeakButton';
 
 interface SrsDeckViewProps {
@@ -88,6 +89,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
   // Review session state
   const [queue, setQueue] = useState<DueQueueItem[]>([]);
   const [revealed, setRevealed] = useState(false);
+  const [expandFullSentence, setExpandFullSentence] = useState(false);
   const [sessionDoneCount, setSessionDoneCount] = useState(0);
   const [cramMode, setCramMode] = useState(false);
   const cardStartRef = useRef<number>(Date.now());
@@ -150,6 +152,19 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
   };
 
   const currentItem = queue[0] ?? null;
+
+  useEffect(() => {
+    setExpandFullSentence(false);
+  }, [currentItem?.card.id]);
+
+  const focusedReviewSentence = useMemo(() => {
+    if (!currentItem?.card.sentenceJp) return { text: '', trimmed: false };
+    return extractFocusedSentence(currentItem.card.sentenceJp, currentItem.card.expression, 50);
+  }, [currentItem?.card.sentenceJp, currentItem?.card.expression]);
+
+  const displayReviewSentence = expandFullSentence
+    ? currentItem?.card.sentenceJp || ''
+    : focusedReviewSentence.text;
 
   useEffect(() => {
     if (subView !== 'review' || !currentItem || !settings.autoPlaySrsAudio) return;
@@ -747,11 +762,11 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
 
                 <div className="srs-flashcard">
                   <div className="srs-card-front">
-                    {currentItem.card.mode === 'cloze' && currentItem.card.sentenceJp ? (
+                    {currentItem.card.mode === 'cloze' && displayReviewSentence ? (
                       <>
                         <div className="srs-front-sentence">
                           {renderSentenceWithTarget(
-                            currentItem.card.sentenceJp,
+                            displayReviewSentence,
                             currentItem.card.expression,
                             !revealed
                           )}
@@ -760,11 +775,11 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                           <div className="srs-front-hint">Hint: {currentItem.card.meaning}</div>
                         )}
                       </>
-                    ) : currentItem.card.mode === 'sentence' && currentItem.card.sentenceJp ? (
+                    ) : currentItem.card.mode === 'sentence' && displayReviewSentence ? (
                       <>
                         <div className="srs-front-sentence">
                           {renderSentenceWithTarget(
-                            currentItem.card.sentenceJp,
+                            displayReviewSentence,
                             currentItem.card.expression,
                             false
                           )}
@@ -780,7 +795,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                         text={
                           currentItem.card.mode === 'word'
                             ? currentItem.card.expression
-                            : currentItem.card.sentenceJp || currentItem.card.expression
+                            : displayReviewSentence || currentItem.card.expression
                         }
                         reading={currentItem.card.reading}
                         isSingleWord={currentItem.card.mode === 'word'}
@@ -789,6 +804,21 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                         label={isVi ? 'Nghe phát âm (R)' : 'Play Audio (R)'}
                         stopLabel={isVi ? 'Dừng phát âm (R)' : 'Stop Audio (R)'}
                       />
+                      {focusedReviewSentence.trimmed && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => setExpandFullSentence((v) => !v)}
+                        >
+                          {expandFullSentence
+                            ? isVi
+                              ? 'Thu gọn câu'
+                              : 'Compact clause'
+                            : isVi
+                              ? 'Xem cả đoạn'
+                              : 'Full context'}
+                        </button>
+                      )}
                       {currentItem.card.bookTitle && (
                         <span className="srs-book-source">📖 {currentItem.card.bookTitle}</span>
                       )}
@@ -817,16 +847,16 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
 
                       <div className="srs-back-meaning">{currentItem.card.meaning}</div>
 
-                      {currentItem.card.sentenceJp && (
+                      {displayReviewSentence && (
                         <div className="srs-back-sentence-box">
                           <div className="srs-back-jp">
                             {renderSentenceWithTarget(
-                              currentItem.card.sentenceJp,
+                              displayReviewSentence,
                               currentItem.card.expression,
                               false
                             )}
                             <SpeakButton
-                              text={currentItem.card.sentenceJp}
+                              text={displayReviewSentence}
                               size={12}
                               style={{ marginLeft: 8 }}
                             />
