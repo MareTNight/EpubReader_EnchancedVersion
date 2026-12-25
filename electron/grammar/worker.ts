@@ -38,7 +38,9 @@ interface WorkerRequest {
     | 'getVocabInfo'
     | 'analyzePageVocab'
     | 'hoverLookup'
-    | 'searchVocab';
+    | 'searchVocab'
+    | 'sampleGamePool'
+    | 'chunkSentence';
   payload?: Record<string, unknown>;
 }
 
@@ -166,6 +168,29 @@ parentPort.on('message', async (msg: WorkerRequest) => {
       const limit = Number(msg.payload?.limit || 30);
       const results = grammarEngine.searchDictionary(query, limit);
       parentPort!.postMessage({ id: msg.id, ok: true, result: results });
+      return;
+    }
+
+    if (msg.type === 'sampleGamePool') {
+      const jlpt = (msg.payload?.jlpt as 'N1' | 'N2' | 'N3' | 'N4' | 'N5' | 'other' | 'all') || 'all';
+      const limit = Number(msg.payload?.limit || 36);
+      const requirePitch = Boolean(msg.payload?.requirePitch);
+      const requireExamples = Boolean(msg.payload?.requireExamples);
+      const vocab = vocabEngine.sampleGameVocab({
+        jlpt,
+        limit,
+        requirePitch,
+        requireExamples,
+      });
+      const grammar = grammarEngine.sampleGameGrammar(jlpt, Math.min(48, limit + 12));
+      parentPort!.postMessage({ id: msg.id, ok: true, result: { vocab, grammar } });
+      return;
+    }
+
+    if (msg.type === 'chunkSentence') {
+      const sentence = String(msg.payload?.sentence || '');
+      const chunks = vocabEngine.chunkSentenceForScramble(sentence, grammarEngine.getTokenizer());
+      parentPort!.postMessage({ id: msg.id, ok: true, result: chunks });
       return;
     }
 

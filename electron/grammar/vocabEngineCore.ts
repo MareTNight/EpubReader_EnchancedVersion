@@ -646,4 +646,125 @@ export class CoreVocabEngine {
       occurrences: [],
     }));
   }
+
+  /**
+   * Samples clean Kanji+Reading+Pitch+Example items directly from the offline 219k JMdict bundle
+   * to power Kanji Reading Blitz, Pitch Accent Dojo, and Sentence Scramble.
+   */
+  sampleGameVocab(opts?: {
+    jlpt?: JlptLevel | 'all';
+    limit?: number;
+    requirePitch?: boolean;
+    requireExamples?: boolean;
+  }): Array<{
+    id: string;
+    headword: string;
+    reading: string;
+    jlpt: JlptLevel;
+    pitch: number[];
+    meaning: string;
+    exampleJp?: string;
+    exampleEn?: string;
+  }> {
+    if (!this.meta.loaded || this.entries.length === 0) return [];
+    const targetJlpt = opts?.jlpt || 'all';
+    const limit = Math.max(8, Math.min(80, opts?.limit ?? 36));
+    const requirePitch = Boolean(opts?.requirePitch);
+    const requireExamples = Boolean(opts?.requireExamples);
+
+    const candidates: RawVocabTuple[] = [];
+    for (let i = 0; i < this.entries.length; i++) {
+      const e = this.entries[i];
+      const hw = e[1];
+      const rd = e[2];
+      const lvl = normalizeJlpt(e[5]);
+      if (!hw || !rd || hw.length > 6 || rd.length < 2 || rd.length > 10) continue;
+      if (!KANJI_RE.test(hw)) continue;
+      if (targetJlpt !== 'all') {
+        if (lvl !== targetJlpt) continue;
+      } else if (lvl === 'other' && e[4] !== 1) {
+        continue;
+      }
+      if (requirePitch && (!e[6] || e[6].length === 0)) continue;
+      if (requireExamples && (!e[8] || e[8].length === 0)) continue;
+      if (!e[7] || e[7].length === 0 || !e[7][0][1]?.length) continue;
+      candidates.push(e);
+    }
+
+    // Fisher-Yates partial shuffle for unbiased random game rounds
+    const out: Array<{
+      id: string;
+      headword: string;
+      reading: string;
+      jlpt: JlptLevel;
+      pitch: number[];
+      meaning: string;
+      exampleJp?: string;
+      exampleEn?: string;
+    }> = [];
+    const pool = [...candidates];
+    for (let i = pool.length - 1; i > 0 && out.length < limit; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = pool[i];
+      pool[i] = pool[j];
+      pool[j] = tmp;
+      const e = pool[i];
+      const ex = e[8]?.[0];
+      out.push({
+        id: e[0],
+        headword: e[1],
+        reading: e[2],
+        jlpt: normalizeJlpt(e[5]),
+        pitch: e[6] || [],
+        meaning: e[7][0][1].slice(0, 3).join('; '),
+        exampleJp: ex ? ex[0] : undefined,
+        exampleEn: ex ? ex[1] : undefined,
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Splits a Japanese sentence into 4-7 natural phrase chunks (bunsetsu-like tiles)
+   * using Kuromoji so Sentence Scramble creates authentic grammar-order puzzles.
+   */
+  chunkSentenceForScramble(sentence: string, tokenizer: TokenizerLike | null): string[] {
+    const clean = (sentence || '').replace(/\s+/g, '').trim();
+    if (!clean) return [];
+    if (!tokenizer) {
+      return clean.split(/(?<=[、。！？はがをにでともへ])/).filter((p) => p.length > 0);
+    }
+    const tokens = tokenizer.tokenize(clean);
+    const chunks: string[] = [];
+    for (const tok of tokens) {
+      const surf = tok.surface_form;
+      if (!surf) continue;
+      const attachToPrev =
+        chunks.length > 0 &&
+        (tok.pos === '助詞' ||
+          tok.pos === '助動詞' ||
+          tok.pos === '記号' ||
+          tok.pos_detail_1 === '接尾' ||
+          tok.pos_detail_1 === '非自立');
+      if (attachToPrev) {
+        chunks[chunks.length - 1] += surf;
+      } else {
+        chunks.push(surf);
+      }
+    }
+    // Merge very short adjacent chunks if we have > 7 tiles so gameplay feels crisp
+    while (chunks.length > 7) {
+      let bestIdx = 0;
+      let minLen = Infinity;
+      for (let i = 0; i < chunks.length - 1; i++) {
+        const len = chunks[i].length + chunks[i + 1].length;
+        if (len < minLen) {
+          minLen = len;
+          bestIdx = i;
+        }
+      }
+      chunks.splice(bestIdx, 2, chunks[bestIdx] + chunks[bestIdx + 1]);
+    }
+    return chunks;
+  }
 }

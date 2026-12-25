@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { VoicePreset } from '../audio/ttsEngine';
+import { DEFAULT_ANKI_CONNECT_CONFIG, type AnkiConnectConfig } from '../srs/ankiConnect';
 
 export type StudyStatus = 'none' | 'learning' | 'saved' | 'known';
 export type TranslationProvider = 'google' | 'deepl' | 'openai';
@@ -48,8 +49,9 @@ export interface AppSettings {
   l2dMode: L2dMode;
   l2dCustomUrl: string;
   l2dScale: number;
-  // SRS Active Deck
+  // SRS Active Deck & External AnkiConnect
   activeDeckId: string;
+  ankiConnect?: AnkiConnectConfig;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -89,6 +91,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   l2dCustomUrl: '',
   l2dScale: 1.0,
   activeDeckId: 'default-immersion',
+  ankiConnect: { ...DEFAULT_ANKI_CONNECT_CONFIG },
 };
 
 export class StudyStore {
@@ -113,7 +116,14 @@ export class StudyStore {
     if (!fs.existsSync(this.settingsPath)) return { ...DEFAULT_SETTINGS };
     try {
       const parsed = JSON.parse(fs.readFileSync(this.settingsPath, 'utf8'));
-      return { ...DEFAULT_SETTINGS, ...parsed };
+      return {
+        ...DEFAULT_SETTINGS,
+        ...parsed,
+        ankiConnect: {
+          ...DEFAULT_ANKI_CONNECT_CONFIG,
+          ...(parsed.ankiConnect || {}),
+        },
+      };
     } catch {
       return { ...DEFAULT_SETTINGS };
     }
@@ -134,7 +144,18 @@ export class StudyStore {
   }
 
   saveSettings(patch: Partial<AppSettings>): AppSettings {
-    this.settings = { ...this.settings, ...patch };
+    const mergedAnki = patch.ankiConnect
+      ? {
+          ...DEFAULT_ANKI_CONNECT_CONFIG,
+          ...(this.settings.ankiConnect || {}),
+          ...patch.ankiConnect,
+        }
+      : this.settings.ankiConnect;
+    this.settings = {
+      ...this.settings,
+      ...patch,
+      ...(mergedAnki ? { ankiConnect: mergedAnki } : {}),
+    };
     fs.writeFileSync(this.settingsPath, JSON.stringify(this.settings, null, 2), 'utf8');
     return this.getSettings();
   }

@@ -450,4 +450,52 @@ export class CoreGrammarEngine {
     selected.sort((a, b) => a.startOffset - b.startOffset);
     return selected;
   }
+
+  sampleGameGrammar(
+    jlpt: JlptLevel | 'all' = 'all',
+    limit = 32
+  ): Array<{
+    key: string;
+    headword: string;
+    reading: string;
+    jlpt: JlptLevel;
+    shortMeaning: string;
+  }> {
+    if (!this.dict) return [];
+    const candidates: Array<{
+      key: string;
+      headword: string;
+      reading: string;
+      jlpt: JlptLevel;
+      shortMeaning: string;
+    }> = [];
+    for (const entry of this.dict.entries.values()) {
+      if (entry.crossrefTarget) continue;
+      if (!entry.shortMeaning || entry.shortMeaning.trim().length < 4) continue;
+      if (entry.headword.length < 2 || entry.headword.length > 14) continue;
+      if (jlpt !== 'all') {
+        if (entry.jlpt !== jlpt) continue;
+      } else if (entry.jlpt === 'other') {
+        continue;
+      }
+      candidates.push({
+        key: entry.key,
+        headword: entry.headword,
+        reading: entry.reading,
+        jlpt: entry.jlpt,
+        shortMeaning: entry.shortMeaning.trim().slice(0, 120),
+      });
+    }
+    const out: typeof candidates = [];
+    const pool = [...candidates];
+    const maxCount = Math.max(8, Math.min(80, limit));
+    for (let i = pool.length - 1; i > 0 && out.length < maxCount; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = pool[i];
+      pool[i] = pool[j];
+      pool[j] = tmp;
+      out.push(pool[i]);
+    }
+    return out;
+  }
 }

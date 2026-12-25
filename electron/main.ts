@@ -10,6 +10,17 @@ import { ParagraphTranslator, type TranslationTargetLang } from './translation/t
 import { JapaneseAudioEngine } from './audio/ttsEngine';
 import { SrsStore } from './srs/srsStore';
 import { exportAnkiApkgBuffer } from './srs/apkgExporter';
+import {
+  DEFAULT_ANKI_CONNECT_CONFIG,
+  getAnkiMetadata,
+  installTtsuNoteType,
+  openInAnkiBrowser,
+  pushCardsBatchToAnki,
+  pushCardToAnki,
+  testAnkiConnect,
+  type AnkiCardPayload,
+  type AnkiConnectConfig,
+} from './srs/ankiConnect';
 import type { Rating } from './srs/fsrs';
 
 protocol.registerSchemesAsPrivileged([
@@ -476,6 +487,83 @@ function registerIpcHandlers(): void {
     fs.writeFileSync(res.filePath, tsv, 'utf8');
     return res.filePath;
   });
+
+  // External Anki Desktop Bridge (AnkiConnect v6 — zero CORS via Electron Main)
+  const getAnkiConfig = (): AnkiConnectConfig => ({
+    ...DEFAULT_ANKI_CONNECT_CONFIG,
+    ...(studyStore.getSettings().ankiConnect || {}),
+  });
+
+  const getTtsConfig = () => {
+    const s = studyStore.getSettings();
+    return {
+      preset: s.voicePreset || 'anime-female',
+      speed: s.voiceSpeed || 1.0,
+      pitchShift: s.voicePitchShift || 0,
+      voicevoxUrl: s.voicevoxUrl || 'http://127.0.0.1:50021',
+      voicevoxSpeaker: s.voicevoxSpeaker ?? 8,
+    };
+  };
+
+  ipcMain.handle('anki:test', (_e, url?: string, apiKey?: string) => {
+    const cfg = getAnkiConfig();
+    return testAnkiConnect(url || cfg.url, apiKey !== undefined ? apiKey : cfg.apiKey);
+  });
+
+  ipcMain.handle('anki:getMeta', (_e, url?: string, apiKey?: string, modelName?: string) => {
+    const cfg = getAnkiConfig();
+    return getAnkiMetadata(
+      url || cfg.url,
+      apiKey !== undefined ? apiKey : cfg.apiKey,
+      modelName || cfg.modelName
+    );
+  });
+
+  ipcMain.handle('anki:installTtsuModel', (_e, url?: string, apiKey?: string) => {
+    const cfg = getAnkiConfig();
+    return installTtsuNoteType(url || cfg.url, apiKey !== undefined ? apiKey : cfg.apiKey);
+  });
+
+  ipcMain.handle('anki:addCard', (_e, payload: AnkiCardPayload) => {
+    const cfg = getAnkiConfig();
+    return pushCardToAnki(payload, cfg, audioEngine, getTtsConfig());
+  });
+
+  ipcMain.handle('anki:syncCards', (_e, opts: { deckId?: string; cardIds?: string[] }) => {
+    const cfg = getAnkiConfig();
+    const allCards = srsStore.getCards(opts?.deckId);
+    const idSet = opts?.cardIds && opts.cardIds.length > 0 ? new Set(opts.cardIds) : null;
+    const targets = idSet ? allCards.filter((c) => idSet.has(c.id)) : allCards;
+    const payloads: AnkiCardPayload[] = targets.map((c) => ({
+      kind: c.kind,
+      expression: c.expression,
+      reading: c.reading,
+      jlpt: c.jlpt,
+      pitch: c.pitch,
+      meaning: c.meaning,
+      sentenceJp: c.sentenceJp,
+      sentenceVi: c.sentenceVi,
+      sentenceEn: c.sentenceEn,
+      extraExamples: c.extraExamples,
+      bookTitle: c.bookTitle,
+      notes: c.notes,
+      tags: c.tags,
+    }));
+    return pushCardsBatchToAnki(payloads, cfg, audioEngine, getTtsConfig());
+  });
+
+  ipcMain.handle('anki:openBrowser', (_e, query: string) => {
+    const cfg = getAnkiConfig();
+    return openInAnkiBrowser(query, cfg.url, cfg.apiKey);
+  });
+
+  // Immersion Mini-Games Offline Pool & Sentence Chunker
+  ipcMain.handle('games:getPool', (_e, opts?: Record<string, unknown>) =>
+    callWorker('sampleGamePool', opts || {})
+  );
+  ipcMain.handle('games:chunkSentence', (_e, sentence: string) =>
+    callWorker('chunkSentence', { sentence })
+  );
 
   // Cross-Device JSON Backup & Restore (Windows <-> Android)
   const buildBackupJson = () => {

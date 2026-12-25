@@ -80,6 +80,21 @@ const desktopApi = {
   srsExportAnkiDialog: (deckId?: string) => ipcRenderer.invoke('srs:exportAnki', deckId),
   srsExportApkgDialog: (deckId?: string) => ipcRenderer.invoke('srs:exportApkg', deckId),
 
+  // External Anki Desktop (AnkiConnect)
+  ankiTest: (url?: string, apiKey?: string) => ipcRenderer.invoke('anki:test', url, apiKey),
+  ankiGetMeta: (url?: string, apiKey?: string, modelName?: string) =>
+    ipcRenderer.invoke('anki:getMeta', url, apiKey, modelName),
+  ankiInstallTtsuModel: (url?: string, apiKey?: string) =>
+    ipcRenderer.invoke('anki:installTtsuModel', url, apiKey),
+  ankiAddCard: (input: Record<string, unknown>) => ipcRenderer.invoke('anki:addCard', input),
+  ankiSyncCards: (opts: { deckId?: string; cardIds?: string[] }) =>
+    ipcRenderer.invoke('anki:syncCards', opts),
+  ankiOpenBrowser: (query: string) => ipcRenderer.invoke('anki:openBrowser', query),
+
+  // Immersion Mini-Games
+  gamesGetPool: (opts?: Record<string, unknown>) => ipcRenderer.invoke('games:getPool', opts),
+  gamesChunkSentence: (sentence: string) => ipcRenderer.invoke('games:chunkSentence', sentence),
+
   // Cross-Device JSON Sync Backup / Restore
   exportBackupJson: () => ipcRenderer.invoke('sync:exportBackupJson'),
   exportBackupDialog: () => ipcRenderer.invoke('sync:exportBackupDialog'),

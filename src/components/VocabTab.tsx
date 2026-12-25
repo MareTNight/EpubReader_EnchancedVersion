@@ -31,7 +31,7 @@ interface VocabTabProps {
   minedKeys: Set<string>;
   onSetVocabStatus: (vocabId: string, status: StudyStatus) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
-  onMineVocab: (v: VocabEntryResult) => void;
+  onMineVocab: (v: VocabEntryResult, target?: 'local' | 'anki' | 'both') => void;
 }
 
 const JLPT_ORDER: JlptLevel[] = ['N1', 'N2', 'N3', 'N4', 'N5', 'other'];
@@ -139,11 +139,22 @@ export const VocabTab: React.FC<VocabTabProps> = ({
             <button
               type="button"
               className={`status-chip ${isMined ? 'active-known' : ''}`}
-              onClick={() => onMineVocab(activeVocab)}
+              onClick={() => onMineVocab(activeVocab, 'local')}
             >
               <PlusCircle size={13} />
               <span>{isMined ? 'Deck ✓' : '+ Deck'}</span>
             </button>
+            {settings.ankiConnect?.enabled && (
+              <button
+                type="button"
+                className="status-chip anki-push-chip"
+                onClick={() => onMineVocab(activeVocab, 'anki')}
+                title="Push directly to external Anki via AnkiConnect"
+              >
+                <PlusCircle size={13} />
+                <span>+ Anki</span>
+              </button>
+            )}
             <button
               type="button"
               className={`status-chip ${st === 'known' ? 'active-known' : ''}`}

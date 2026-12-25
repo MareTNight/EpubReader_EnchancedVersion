@@ -13,7 +13,9 @@ import {
   EyeOff,
   Flame,
   FolderInput,
+  Gamepad2,
   Layers,
+  Link2,
   Package,
   PauseCircle,
   Play,
@@ -21,6 +23,7 @@ import {
   RotateCcw,
   Scissors,
   Search,
+  Send,
   Sliders,
   Sparkles,
   Square,
@@ -50,6 +53,8 @@ interface SrsDeckViewProps {
   onBack: () => void;
   onSelectActiveDeck: (deckId: string) => void;
   onUpdateSettings?: (patch: Partial<AppSettings>) => void;
+  onOpenSettings?: () => void;
+  onOpenMiniGames?: () => void;
   onCompanionReact: (mood: CompanionMood, message?: string) => void;
   onCardsChanged: () => void;
 }
@@ -123,6 +128,8 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
   onBack,
   onSelectActiveDeck,
   onUpdateSettings,
+  onOpenSettings,
+  onOpenMiniGames,
   onCompanionReact,
   onCardsChanged,
 }) => {
@@ -165,6 +172,48 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
   const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(new Set());
   const [bulkMoveDeckId, setBulkMoveDeckId] = useState<string>('');
   const [trimmingBusy, setTrimmingBusy] = useState(false);
+  const [ankiSyncing, setAnkiSyncing] = useState(false);
+
+  const handleSyncToExternalAnki = async (cardIds?: string[]) => {
+    const cfg = settings.ankiConnect;
+    if (!cfg?.enabled || !cfg.deckName || !cfg.modelName) {
+      setExportMsg(
+        isVi
+          ? 'Hãy vào Cài đặt → AnkiConnect để kết nối Anki Desktop và chọn Deck đích trước nhé!'
+          : 'Open Settings → AnkiConnect to connect Anki Desktop and pick a target deck first!'
+      );
+      onOpenSettings?.();
+      return;
+    }
+    setAnkiSyncing(true);
+    try {
+      const res = await window.desktopApi.ankiSyncCards({
+        deckId: selectedDeckId,
+        cardIds,
+      });
+      setExportMsg(
+        isVi
+          ? `🔗 AnkiConnect (${cfg.deckName}): Đã thêm +${res.added} thẻ mới${
+              res.duplicates > 0 ? `, bỏ qua ${res.duplicates} thẻ trùng` : ''
+            }${res.failed > 0 ? `, lỗi ${res.failed} (${res.errors[0] || ''})` : ''}!`
+          : `🔗 AnkiConnect (${cfg.deckName}): Added +${res.added}${
+              res.duplicates > 0 ? `, skipped ${res.duplicates} duplicates` : ''
+            }${res.failed > 0 ? `, failed ${res.failed}` : ''}!`
+      );
+      if (res.added > 0) {
+        onCompanionReact(
+          'happy',
+          isVi
+            ? `Đã đồng bộ +${res.added} thẻ thẳng sang Anki Desktop!`
+            : `Synced +${res.added} cards straight to Anki Desktop!`
+        );
+      }
+    } catch (err) {
+      setExportMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAnkiSyncing(false);
+    }
+  };
 
   // Advanced Browser filters & sort
   const [browseSearch, setBrowseSearch] = useState('');
@@ -791,9 +840,44 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
         </nav>
 
         <div className="topbar-right">
+          {onOpenMiniGames && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={onOpenMiniGames}
+              title={isVi ? 'Chơi 4 Mini-Game tiếng Nhật từ Deck & JLPT' : 'Play 4 Japanese Immersion Mini-Games'}
+            >
+              <Gamepad2 size={14} />
+              <span>Mini-Games</span>
+            </button>
+          )}
           <button
             type="button"
-            className="btn btn-primary btn-sm"
+            className={`btn btn-sm ${settings.ankiConnect?.enabled ? 'btn-primary' : 'btn-secondary'}`}
+            disabled={ankiSyncing}
+            onClick={() => handleSyncToExternalAnki()}
+            title={
+              isVi
+                ? 'Đẩy toàn bộ thẻ Deck này sang Anki Desktop qua AnkiConnect (127.0.0.1:8765)'
+                : 'Push all cards in this deck straight to external Anki via AnkiConnect'
+            }
+          >
+            <Link2 size={14} />
+            <span>
+              {ankiSyncing
+                ? isVi
+                  ? 'Đang đẩy Anki...'
+                  : 'Syncing...'
+                : settings.ankiConnect?.enabled
+                  ? isVi
+                    ? 'Đẩy sang Anki'
+                    : 'Push to Anki'
+                  : 'AnkiConnect'}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
             onClick={handleExportApkg}
             title={
               isVi
@@ -802,9 +886,9 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
             }
           >
             <Package size={14} />
-            <span>{isVi ? 'Xuất Anki (.apkg)' : 'Export Anki (.apkg)'}</span>
+            <span>.apkg</span>
           </button>
-          <button type="button" className="btn btn-secondary btn-sm" onClick={handleExportAnki}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={handleExportAnki}>
             <Download size={14} />
             <span>TSV</span>
           </button>
@@ -1595,6 +1679,20 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
 
                   <button
                     type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={ankiSyncing}
+                    onClick={() => handleSyncToExternalAnki(Array.from(selectedCardIds))}
+                  >
+                    <Send size={14} />
+                    <span>
+                      {isVi
+                        ? `Đẩy sang Anki (${selectedCardIds.size})`
+                        : `Push to Anki (${selectedCardIds.size})`}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     className="btn btn-secondary btn-sm"
                     disabled={trimmingBusy}
                     onClick={() => handleTrimLongCards(true)}
@@ -1716,6 +1814,14 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                           <option value="cloze">Cloze</option>
                           <option value="word">Word</option>
                         </select>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title={isVi ? 'Đẩy thẻ này sang Anki Desktop (AnkiConnect)' : 'Push this card to external Anki'}
+                          onClick={() => handleSyncToExternalAnki([c.id])}
+                        >
+                          <Send size={14} />
+                        </button>
                         <button
                           type="button"
                           className="icon-btn"

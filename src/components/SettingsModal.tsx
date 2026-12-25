@@ -3,17 +3,24 @@ import {
   BookOpen,
   Database,
   Download,
+  ExternalLink,
   FolderUp,
   Image as ImageIcon,
   Languages,
+  Link2,
+  RefreshCw,
   RotateCcw,
+  Send,
   Sliders,
   Sparkles,
   Upload,
   Volume2,
+  Wand2,
   X,
 } from 'lucide-react';
 import type {
+  AnkiConnectMetaResult,
+  AnkiConnectSettings,
   AppSettings,
   CustomBgType,
   DictionaryInfo,
@@ -25,6 +32,7 @@ import type {
   WritingMode,
 } from '../types';
 import { useT } from '../i18n';
+import { ANKI_PLACEHOLDERS, autoMapAnkiFields } from '../utils/ankiFieldPresets';
 import { SpeakButton } from './SpeakButton';
 
 interface SettingsModalProps {
@@ -70,8 +78,86 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const t = useT(settings.language);
   const isVi = settings.language === 'vi';
   const [tab, setTab] = useState<
-    'reading' | 'audio' | 'appearance' | 'dictionary' | 'translation' | 'general'
+    'reading' | 'audio' | 'ankiconnect' | 'appearance' | 'dictionary' | 'translation' | 'general'
   >('reading');
+  const [ankiMeta, setAnkiMeta] = useState<AnkiConnectMetaResult | null>(null);
+  const [ankiBusy, setAnkiBusy] = useState(false);
+  const [ankiMsg, setAnkiMsg] = useState<string | null>(null);
+
+  const ankiCfg: AnkiConnectSettings = {
+    enabled: false,
+    url: 'http://127.0.0.1:8765',
+    apiKey: '',
+    deckName: '',
+    modelName: '',
+    fieldMap: {},
+    tags: 'ttsu-reader',
+    includeAudio: true,
+    autoSyncOnMine: false,
+    allowDuplicate: false,
+    ...(settings.ankiConnect || {}),
+  };
+
+  const patchAnki = (patch: Partial<AnkiConnectSettings>) => {
+    onUpdateSettings({
+      ankiConnect: {
+        ...ankiCfg,
+        ...patch,
+      },
+    });
+  };
+
+  const handleLoadAnkiMeta = async (overrideModel?: string) => {
+    setAnkiBusy(true);
+    setAnkiMsg(null);
+    try {
+      const meta = await window.desktopApi.ankiGetMeta(
+        ankiCfg.url,
+        ankiCfg.apiKey,
+        overrideModel ?? ankiCfg.modelName
+      );
+      setAnkiMeta(meta);
+      if (meta.connected) {
+        const nextDeck =
+          ankiCfg.deckName && meta.decks.includes(ankiCfg.deckName)
+            ? ankiCfg.deckName
+            : meta.decks[0] || '';
+        const nextModel =
+          overrideModel && meta.models.includes(overrideModel)
+            ? overrideModel
+            : ankiCfg.modelName && meta.models.includes(ankiCfg.modelName)
+              ? ankiCfg.modelName
+              : meta.models[0] || '';
+        const shouldAutoMap =
+          Boolean(overrideModel) ||
+          !ankiCfg.fieldMap ||
+          Object.keys(ankiCfg.fieldMap).length === 0 ||
+          !meta.fields.some((f) => f in ankiCfg.fieldMap);
+        patchAnki({
+          enabled: true,
+          deckName: nextDeck,
+          modelName: nextModel,
+          ...(shouldAutoMap ? { fieldMap: autoMapAnkiFields(meta.fields) } : {}),
+        });
+        setAnkiMsg(
+          isVi
+            ? `🟢 Đã kết nối AnkiConnect v${meta.version}! Tìm thấy ${meta.decks.length} Deck và ${meta.models.length} Note Type.`
+            : `🟢 Connected to AnkiConnect v${meta.version}! Found ${meta.decks.length} decks and ${meta.models.length} note types.`
+        );
+      } else {
+        setAnkiMsg(
+          meta.error ||
+            (isVi
+              ? 'Không thể kết nối tới AnkiConnect. Hãy mở Anki Desktop trên máy trước.'
+              : 'Could not connect to AnkiConnect. Make sure Anki Desktop is running.')
+        );
+      }
+    } catch (err) {
+      setAnkiMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAnkiBusy(false);
+    }
+  };
   const [busyDict, setBusyDict] = useState(false);
   const [dictMsg, setDictMsg] = useState<string | null>(null);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
@@ -189,6 +275,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <Volume2 size={14} />
             <span>{isVi ? 'Phát âm & Giọng Anime' : 'Voice & Audio'}</span>
+          </button>
+          <button
+            type="button"
+            className={`modal-tab ${tab === 'ankiconnect' ? 'active' : ''}`}
+            onClick={() => {
+              setTab('ankiconnect');
+              if (!ankiMeta) handleLoadAnkiMeta().catch(() => {});
+            }}
+          >
+            <Link2 size={14} />
+            <span>AnkiConnect</span>
           </button>
           <button
             type="button"
@@ -472,6 +569,329 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   stopLabel={isVi ? 'Dừng giọng đọc thử' : 'Stop Voice Preview'}
                 />
               </div>
+            </div>
+          )}
+
+          {tab === 'ankiconnect' && (
+            <div className="settings-stack">
+              <div className="dict-info-card">
+                <div className="dict-info-head">
+                  <strong>
+                    {isVi
+                      ? '🔗 Kết nối trực tiếp Anki Desktop (AnkiConnect v6)'
+                      : '🔗 External Anki Desktop Bridge (AnkiConnect v6)'}
+                  </strong>
+                  <span className={`anki-status-dot ${ankiMeta?.connected ? 'ok' : ''}`}>
+                    {ankiMeta?.connected
+                      ? `🟢 Connected v${ankiMeta.version}`
+                      : ankiCfg.enabled
+                        ? isVi
+                          ? '🟡 Chưa kiểm tra'
+                          : '🟡 Not tested'
+                        : isVi
+                          ? '⚪ Đang tắt'
+                          : '⚪ Off'}
+                  </span>
+                </div>
+                <p className="muted-note" style={{ margin: '6px 0 10px' }}>
+                  {isVi
+                    ? 'Kết nối thẳng từ tiến trình Electron tới http://127.0.0.1:8765 — không cần sửa webCorsOriginList trong Anki! Chỉ cần mở sẵn Anki Desktop có bật AnkiConnect.'
+                    : 'Connects directly from Electron Main to http://127.0.0.1:8765 — zero CORS setup required! Just keep Anki Desktop running with AnkiConnect enabled.'}
+                </p>
+
+                <label className="toggle-row" style={{ marginBottom: 10 }}>
+                  <input
+                    type="checkbox"
+                    checked={ankiCfg.enabled}
+                    onChange={(e) => patchAnki({ enabled: e.target.checked })}
+                  />
+                  <span>
+                    {isVi
+                      ? 'Bật tích hợp AnkiConnect (hiện nút + Anki khi tra từ & trong SRS Deck)'
+                      : 'Enable AnkiConnect integration (show + Anki button in Reader & SRS Deck)'}
+                  </span>
+                </label>
+
+                <div className="edit-grid-2">
+                  <div className="setting-row">
+                    <label>AnkiConnect URL</label>
+                    <input
+                      type="text"
+                      className="select-input"
+                      value={ankiCfg.url}
+                      onChange={(e) => patchAnki({ url: e.target.value })}
+                      placeholder="http://127.0.0.1:8765"
+                    />
+                  </div>
+                  <div className="setting-row">
+                    <label>{isVi ? 'API Key (bỏ trống nếu null)' : 'API Key (blank if null)'}</label>
+                    <input
+                      type="password"
+                      className="select-input"
+                      value={ankiCfg.apiKey || ''}
+                      onChange={(e) => patchAnki({ apiKey: e.target.value })}
+                      placeholder="null"
+                    />
+                  </div>
+                </div>
+
+                <div className="dict-actions" style={{ marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={ankiBusy}
+                    onClick={() => handleLoadAnkiMeta()}
+                  >
+                    <RefreshCw size={14} className={ankiBusy ? 'spin' : ''} />
+                    <span>
+                      {isVi ? 'Kết nối & Tải Deck từ Anki' : 'Connect & Load Anki Decks'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={ankiBusy}
+                    onClick={async () => {
+                      setAnkiBusy(true);
+                      setAnkiMsg(null);
+                      try {
+                        const res = await window.desktopApi.ankiInstallTtsuModel(
+                          ankiCfg.url,
+                          ankiCfg.apiKey
+                        );
+                        await handleLoadAnkiMeta(res.modelName);
+                        patchAnki({
+                          enabled: true,
+                          modelName: res.modelName,
+                          fieldMap: autoMapAnkiFields(res.fields),
+                        });
+                        setAnkiMsg(
+                          res.created
+                            ? isVi
+                              ? `✨ Đã cài xong mẫu thẻ "${res.modelName}" (giao diện tối Anki + Pitch Accent) vào Anki của bạn!`
+                              : `✨ Installed "${res.modelName}" Note Type into Anki!`
+                            : isVi
+                              ? `✓ Mẫu thẻ "${res.modelName}" đã có sẵn trong Anki và đã được tự động chọn!`
+                              : `✓ "${res.modelName}" already exists in Anki and is now selected!`
+                        );
+                      } catch (err) {
+                        setAnkiMsg(err instanceof Error ? err.message : String(err));
+                      } finally {
+                        setAnkiBusy(false);
+                      }
+                    }}
+                  >
+                    <Wand2 size={14} />
+                    <span>
+                      {isVi ? 'Cài mẫu "Ttsu Immersion Pro" vào Anki' : 'Install "Ttsu Immersion Pro" Model'}
+                    </span>
+                  </button>
+                </div>
+
+                {ankiMsg && (
+                  <div className="dict-msg" style={{ marginTop: 8 }}>
+                    {ankiMsg}
+                  </div>
+                )}
+              </div>
+
+              {ankiMeta?.connected && (
+                <>
+                  <div className="edit-grid-2">
+                    <div className="setting-row">
+                      <label>{isVi ? 'Deck đích trong Anki' : 'Target Anki Deck'}</label>
+                      <select
+                        className="select-input"
+                        value={ankiCfg.deckName}
+                        onChange={(e) => patchAnki({ deckName: e.target.value })}
+                      >
+                        {ankiMeta.decks.map((d) => (
+                          <option key={d} value={d}>
+                            {d}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="setting-row">
+                      <label>{isVi ? 'Loại thẻ (Note Type)' : 'Anki Note Type'}</label>
+                      <select
+                        className="select-input"
+                        value={ankiCfg.modelName}
+                        onChange={(e) => handleLoadAnkiMeta(e.target.value)}
+                      >
+                        {ankiMeta.models.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="dict-info-card">
+                    <div className="dict-info-head">
+                      <strong>
+                        {isVi
+                          ? `Ánh xạ trường (Field Mapping — ${ankiCfg.modelName})`
+                          : `Field Mapping (${ankiCfg.modelName})`}
+                      </strong>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() =>
+                          patchAnki({ fieldMap: autoMapAnkiFields(ankiMeta.fields) })
+                        }
+                      >
+                        <Wand2 size={13} />
+                        <span>Auto-Map</span>
+                      </button>
+                    </div>
+
+                    <div className="anki-field-map-grid">
+                      {ankiMeta.fields.map((fieldName) => {
+                        const val = ankiCfg.fieldMap?.[fieldName] ?? '';
+                        const isPreset = ANKI_PLACEHOLDERS.some((p) => p.token === val);
+                        return (
+                          <div key={fieldName} className="anki-field-map-row">
+                            <span className="anki-field-name">{fieldName}</span>
+                            <select
+                              className="select-input"
+                              value={isPreset ? val : '__custom__'}
+                              onChange={(e) => {
+                                if (e.target.value === '__custom__') return;
+                                patchAnki({
+                                  fieldMap: {
+                                    ...(ankiCfg.fieldMap || {}),
+                                    [fieldName]: e.target.value,
+                                  },
+                                });
+                              }}
+                            >
+                              {ANKI_PLACEHOLDERS.map((p) => (
+                                <option key={p.token || 'empty'} value={p.token}>
+                                  {isVi ? p.vi : p.en}
+                                </option>
+                              ))}
+                              {!isPreset && (
+                                <option value="__custom__">{val}</option>
+                              )}
+                            </select>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="edit-grid-2">
+                    <div className="setting-row">
+                      <label>{isVi ? 'Tags tự động' : 'Auto Tags'}</label>
+                      <input
+                        type="text"
+                        className="select-input"
+                        value={ankiCfg.tags}
+                        onChange={(e) => patchAnki({ tags: e.target.value })}
+                        placeholder="ttsu-reader light-novel"
+                      />
+                    </div>
+                    <div className="setting-row" style={{ justifyContent: 'flex-end' }}>
+                      <div className="dict-actions">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          disabled={ankiBusy}
+                          onClick={async () => {
+                            setAnkiBusy(true);
+                            setAnkiMsg(null);
+                            try {
+                              const res = await window.desktopApi.ankiAddCard({
+                                kind: 'vocab',
+                                expression: '放課後',
+                                reading: 'ほうかご',
+                                jlpt: 'N4',
+                                pitch: [3],
+                                meaning: 'after school (tan học)',
+                                sentenceJp: '放課後、職員室に来なさいと言われた。',
+                                sentenceVi: 'Tôi được bảo hãy đến phòng giáo viên sau giờ học.',
+                                sentenceEn: 'I was told to come to the staff room after school.',
+                                bookTitle: 'Ttsu AnkiConnect Test',
+                              });
+                              if (res.status === 'added') {
+                                setAnkiMsg(
+                                  isVi
+                                    ? `✅ Đã gửi thẻ thử nghiệm「放課後」vào Deck "${ankiCfg.deckName}" (ID: ${res.noteId})${res.audioFile ? ' + kèm MP3!' : ''}!`
+                                    : `✅ Sent test card "放課後" to "${ankiCfg.deckName}" (ID: ${res.noteId})!`
+                                );
+                              } else if (res.status === 'duplicate') {
+                                setAnkiMsg(
+                                  isVi
+                                    ? 'ℹ️ Thẻ thử nghiệm「放課後」đã tồn tại sẵn trong Deck Anki này.'
+                                    : 'ℹ️ Test card "放課後" already exists in this Anki deck.'
+                                );
+                              } else {
+                                setAnkiMsg(`❌ ${res.error}`);
+                              }
+                            } finally {
+                              setAnkiBusy(false);
+                            }
+                          }}
+                        >
+                          <Send size={13} />
+                          <span>{isVi ? 'Gửi thẻ thử' : 'Send Test Card'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() =>
+                            window.desktopApi.ankiOpenBrowser(`deck:"${ankiCfg.deckName}"`)
+                          }
+                        >
+                          <ExternalLink size={13} />
+                          <span>{isVi ? 'Mở trong Anki' : 'Open Anki'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <label className="toggle-row">
+                    <input
+                      type="checkbox"
+                      checked={ankiCfg.includeAudio}
+                      onChange={(e) => patchAnki({ includeAudio: e.target.checked })}
+                    />
+                    <span>
+                      {isVi
+                        ? 'Tự động đính kèm file phát âm tiếng Nhật (.mp3) vào thẻ Anki'
+                        : 'Attach Japanese pronunciation audio (.mp3) via storeMediaFile'}
+                    </span>
+                  </label>
+
+                  <label className="toggle-row">
+                    <input
+                      type="checkbox"
+                      checked={ankiCfg.autoSyncOnMine}
+                      onChange={(e) => patchAnki({ autoSyncOnMine: e.target.checked })}
+                    />
+                    <span>
+                      {isVi
+                        ? 'Tự động đẩy sang Anki mỗi khi bấm "+ Deck" lúc đọc sách'
+                        : 'Auto-push to external Anki whenever clicking "+ Deck" while reading'}
+                    </span>
+                  </label>
+
+                  <label className="toggle-row">
+                    <input
+                      type="checkbox"
+                      checked={ankiCfg.allowDuplicate}
+                      onChange={(e) => patchAnki({ allowDuplicate: e.target.checked })}
+                    />
+                    <span>
+                      {isVi ? 'Cho phép thêm thẻ trùng trong cùng Deck' : 'Allow duplicate notes in deck'}
+                    </span>
+                  </label>
+                </>
+              )}
             </div>
           )}
 

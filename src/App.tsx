@@ -12,6 +12,7 @@ import { LibraryView } from './components/LibraryView';
 import { ReaderView } from './components/ReaderView';
 import { SettingsModal } from './components/SettingsModal';
 import { SrsDeckView } from './components/SrsDeckView';
+import { MiniGamesView } from './components/MiniGamesView';
 import { CustomBackgroundLayer } from './components/CustomBackgroundLayer';
 import { Live2DCompanion } from './components/Live2DCompanion';
 import { AudioControlBar } from './components/AudioControlBar';
@@ -57,6 +58,7 @@ export const App: React.FC = () => {
   const [books, setBooks] = useState<BookMeta[]>([]);
   const [activeBook, setActiveBook] = useState<BookMeta | null>(null);
   const [srsOpen, setSrsOpen] = useState(false);
+  const [gamesOpen, setGamesOpen] = useState(false);
 
   const [settings, setSettings] = useState<AppSettings>(FALLBACK_SETTINGS);
   const [studyStatuses, setStudyStatuses] = useState<Record<string, StudyStatus>>({});
@@ -157,7 +159,13 @@ export const App: React.FC = () => {
     sentenceJp?: string;
     extraExamples?: Array<{ jp: string; en: string }>;
     bookTitle?: string;
+    target?: 'local' | 'anki' | 'both';
   }) => {
+    const isVi = settings.language === 'vi';
+    const target =
+      input.target ||
+      (settings.ankiConnect?.enabled && settings.ankiConnect?.autoSyncOnMine ? 'both' : 'local');
+
     // Focus long novel paragraphs onto the natural clause around the target word (~22–50 chars)
     const focusedSentenceJp = input.sentenceJp
       ? extractFocusedSentence(input.sentenceJp, input.expression, 50).text
@@ -177,32 +185,76 @@ export const App: React.FC = () => {
       }
     }
 
-    const res = await window.desktopApi.srsAddCard({
-      deckId: settings.activeDeckId,
-      kind: input.kind,
-      sourceKey: input.sourceKey,
-      expression: input.expression,
-      reading: input.reading,
-      jlpt: input.jlpt,
-      pitch: input.pitch,
-      meaning: input.meaning,
-      sentenceJp: focusedSentenceJp,
-      sentenceEn,
-      sentenceVi,
-      extraExamples: input.extraExamples,
-      bookTitle: input.bookTitle,
-    });
+    let localAlready = false;
+    if (target === 'local' || target === 'both') {
+      const res = await window.desktopApi.srsAddCard({
+        deckId: settings.activeDeckId,
+        kind: input.kind,
+        sourceKey: input.sourceKey,
+        expression: input.expression,
+        reading: input.reading,
+        jlpt: input.jlpt,
+        pitch: input.pitch,
+        meaning: input.meaning,
+        sentenceJp: focusedSentenceJp,
+        sentenceEn,
+        sentenceVi,
+        extraExamples: input.extraExamples,
+        bookTitle: input.bookTitle,
+      });
+      localAlready = res.alreadyExisted;
+      refreshSrsMeta();
+    }
 
-    refreshSrsMeta();
+    if (target === 'anki' || target === 'both') {
+      const ankiRes = await window.desktopApi.ankiAddCard({
+        kind: input.kind,
+        expression: input.expression,
+        reading: input.reading,
+        jlpt: input.jlpt,
+        pitch: input.pitch,
+        meaning: input.meaning,
+        sentenceJp: focusedSentenceJp,
+        sentenceVi,
+        sentenceEn,
+        extraExamples: input.extraExamples,
+        bookTitle: input.bookTitle,
+      });
+
+      if (ankiRes.status === 'added') {
+        triggerCompanion(
+          'happy',
+          isVi
+            ? `🔗 Đã đẩy「${input.expression}」vào Anki Desktop!${target === 'both' ? ' (+ Deck)' : ''}`
+            : `🔗 Pushed "${input.expression}" to external Anki!${target === 'both' ? ' (+ Deck)' : ''}`
+        );
+      } else if (ankiRes.status === 'duplicate') {
+        triggerCompanion(
+          'encourage',
+          isVi
+            ? `「${input.expression}」đã tồn tại sẵn trong Anki Desktop!`
+            : `"${input.expression}" already exists in external Anki!`
+        );
+      } else {
+        triggerCompanion(
+          'encourage',
+          isVi
+            ? `Lỗi AnkiConnect: ${ankiRes.error || 'Hãy kiểm tra Anki Desktop đang mở'}`
+            : `AnkiConnect error: ${ankiRes.error || 'Check that Anki Desktop is open'}`
+        );
+      }
+      return;
+    }
+
     triggerCompanion(
       'happy',
-      res.alreadyExisted
-        ? settings.language === 'vi'
+      localAlready
+        ? isVi
           ? `「${input.expression}」đã có sẵn trong Deck!`
           : `"${input.expression}" is already in your Deck!`
-        : settings.language === 'vi'
-          ? `Đã thêm「${input.expression}」vào Deck FSRS-5! ✨`
-          : `Added "${input.expression}" to FSRS-5 Deck! ✨`
+        : isVi
+          ? `Đã thêm「${input.expression}」vào Deck FSRS-6! ✨`
+          : `Added "${input.expression}" to FSRS-6 Deck! ✨`
     );
   };
 
@@ -274,7 +326,17 @@ export const App: React.FC = () => {
       <CustomBackgroundLayer settings={settings} />
 
       <div className="app-foreground">
-        {srsOpen ? (
+        {gamesOpen ? (
+          <MiniGamesView
+            settings={settings}
+            onBack={() => {
+              setGamesOpen(false);
+              refreshSrsMeta();
+            }}
+            onMineCard={handleMineCard}
+            onCompanionReact={triggerCompanion}
+          />
+        ) : srsOpen ? (
           <SrsDeckView
             settings={settings}
             onBack={() => {
@@ -283,6 +345,11 @@ export const App: React.FC = () => {
             }}
             onSelectActiveDeck={(deckId) => handleUpdateSettings({ activeDeckId: deckId })}
             onUpdateSettings={handleUpdateSettings}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenMiniGames={() => {
+              setSrsOpen(false);
+              setGamesOpen(true);
+            }}
             onCompanionReact={triggerCompanion}
             onCardsChanged={refreshSrsMeta}
           />
@@ -318,6 +385,7 @@ export const App: React.FC = () => {
             dueCardsCount={dueCardsCount}
             onOpenBook={setActiveBook}
             onOpenSrs={() => setSrsOpen(true)}
+            onOpenMiniGames={() => setGamesOpen(true)}
             onAddEpubDialog={handleAddEpubDialog}
             onAddEpubFiles={handleAddEpubFiles}
             onImportSample={handleImportSample}
@@ -337,7 +405,7 @@ export const App: React.FC = () => {
         onHide={() => handleUpdateSettings({ l2dEnabled: false })}
       />
 
-      <AudioControlBar language={settings.language} bottomOffsetPx={22} />
+      <AudioControlBar language={settings.language} />
 
       {settingsOpen && (
         <SettingsModal

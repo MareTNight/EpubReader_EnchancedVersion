@@ -72,6 +72,73 @@ export interface AppSettings {
   l2dCustomUrl: string;
   l2dScale: number;
   activeDeckId: string;
+  ankiConnect?: AnkiConnectSettings;
+}
+
+export interface AnkiConnectSettings {
+  enabled: boolean;
+  url: string;
+  apiKey?: string;
+  deckName: string;
+  modelName: string;
+  fieldMap: Record<string, string>;
+  tags: string;
+  includeAudio: boolean;
+  autoSyncOnMine: boolean;
+  allowDuplicate: boolean;
+}
+
+export interface AnkiConnectTestResult {
+  connected: boolean;
+  version?: number;
+  error?: string;
+}
+
+export interface AnkiConnectMetaResult {
+  connected: boolean;
+  version?: number;
+  decks: string[];
+  models: string[];
+  fields: string[];
+  error?: string;
+}
+
+export interface AnkiPushResult {
+  status: 'added' | 'duplicate' | 'error';
+  noteId?: number;
+  audioFile?: string;
+  error?: string;
+}
+
+export interface AnkiBatchPushResult {
+  added: number;
+  duplicates: number;
+  failed: number;
+  errors: string[];
+}
+
+export interface GameVocabItem {
+  id: string;
+  headword: string;
+  reading: string;
+  jlpt: JlptLevel;
+  pitch: number[];
+  meaning: string;
+  exampleJp?: string;
+  exampleEn?: string;
+}
+
+export interface GameGrammarItem {
+  key: string;
+  headword: string;
+  reading: string;
+  jlpt: JlptLevel;
+  shortMeaning: string;
+}
+
+export interface GamePoolResult {
+  vocab: GameVocabItem[];
+  grammar: GameGrammarItem[];
 }
 
 export interface DictionaryInfo {
@@ -474,6 +541,40 @@ export interface DesktopApi {
   srsExportApkgDialog: (
     deckId?: string
   ) => Promise<{ filePath: string; cardCount: number; mediaCount: number } | null>;
+
+  // External Anki Desktop (AnkiConnect)
+  ankiTest: (url?: string, apiKey?: string) => Promise<AnkiConnectTestResult>;
+  ankiGetMeta: (url?: string, apiKey?: string, modelName?: string) => Promise<AnkiConnectMetaResult>;
+  ankiInstallTtsuModel: (
+    url?: string,
+    apiKey?: string
+  ) => Promise<{ created: boolean; modelName: string; fields: string[] }>;
+  ankiAddCard: (input: {
+    kind: SrsCardKind;
+    expression: string;
+    reading?: string;
+    jlpt?: JlptLevel;
+    pitch?: number[];
+    meaning: string;
+    sentenceJp?: string;
+    sentenceVi?: string;
+    sentenceEn?: string;
+    extraExamples?: Array<{ jp: string; en: string }>;
+    bookTitle?: string;
+    notes?: string;
+    tags?: string[];
+  }) => Promise<AnkiPushResult>;
+  ankiSyncCards: (opts: { deckId?: string; cardIds?: string[] }) => Promise<AnkiBatchPushResult>;
+  ankiOpenBrowser: (query: string) => Promise<boolean>;
+
+  // Immersion Mini-Games Offline Pool & Sentence Tokenizer
+  gamesGetPool: (opts?: {
+    jlpt?: JlptLevel | 'all';
+    limit?: number;
+    requirePitch?: boolean;
+    requireExamples?: boolean;
+  }) => Promise<GamePoolResult>;
+  gamesChunkSentence: (sentence: string) => Promise<string[]>;
 
   // Cross-Device JSON Sync Backup / Restore
   exportBackupJson: () => Promise<string>;

@@ -74,6 +74,7 @@ interface ReaderViewProps {
     sentenceJp?: string;
     extraExamples?: Array<{ jp: string; en: string }>;
     bookTitle?: string;
+    target?: 'local' | 'anki' | 'both';
   }) => void;
   onCompanionReact: (mood: CompanionMood, message?: string) => void;
   onOpenSettings: () => void;
@@ -1054,7 +1055,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                     onSetStudyStatus={onSetStudyStatus}
                     onUpdateSettings={onUpdateSettings}
                     minedKeys={minedKeys}
-                    onMineGrammar={(gp) =>
+                    onMineGrammar={(gp, target) =>
                       onMineCard({
                         kind: 'grammar',
                         sourceKey: `grammar:${gp.key}`,
@@ -1064,6 +1065,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                         meaning: gp.meaning,
                         sentenceJp: gp.sentenceJp,
                         bookTitle: epub?.title || book.title,
+                        target,
                       })
                     }
                     onCompanionReact={onCompanionReact}
@@ -1080,7 +1082,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                     minedKeys={minedKeys}
                     onSetVocabStatus={onSetVocabStatus}
                     onUpdateSettings={onUpdateSettings}
-                    onMineVocab={(v: VocabEntryResult) =>
+                    onMineVocab={(v: VocabEntryResult, target) =>
                       onMineCard({
                         kind: 'vocab',
                         sourceKey: `vocab:${v.id}`,
@@ -1098,6 +1100,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                           .slice(0, 3)
                           .map((e) => ({ jp: e.jp, en: e.en })),
                         bookTitle: epub?.title || book.title,
+                        target,
                       })
                     }
                   />
@@ -1144,7 +1147,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           vocabStatuses={vocabStatuses}
           minedKeys={minedKeys}
           onSetVocabStatus={onSetVocabStatus}
-          onMineHoverMatch={(m: HoverLookupMatch, sentence: string) =>
+          onMineHoverMatch={(m: HoverLookupMatch, sentence: string, target) =>
             onMineCard({
               kind: 'vocab',
               sourceKey: `vocab:${m.id}`,
@@ -1162,6 +1165,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                 .slice(0, 3)
                 .map((e) => ({ jp: e.jp, en: e.en })),
               bookTitle: epub?.title || book.title,
+              target,
             })
           }
           onOpenGrammar={(gKey) => {

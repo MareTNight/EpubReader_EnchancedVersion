@@ -4,6 +4,7 @@ import {
   BookPlus,
   Brain,
   CheckCircle2,
+  Gamepad2,
   Languages,
   Settings,
   Sparkles,
@@ -22,6 +23,7 @@ interface LibraryViewProps {
   dueCardsCount: number;
   onOpenBook: (book: BookMeta) => void;
   onOpenSrs: () => void;
+  onOpenMiniGames: () => void;
   onAddEpubDialog: () => Promise<void>;
   onAddEpubFiles: (files: FileList | File[]) => Promise<void>;
   onImportSample: () => Promise<void>;
@@ -38,6 +40,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   dueCardsCount,
   onOpenBook,
   onOpenSrs,
+  onOpenMiniGames,
   onAddEpubDialog,
   onAddEpubFiles,
   onImportSample,
@@ -89,6 +92,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
 
         <div className="library-header-actions">
+          <button type="button" className="btn btn-secondary" onClick={onOpenMiniGames}>
+            <Gamepad2 size={16} />
+            <span>Mini-Games</span>
+          </button>
           <button type="button" className="btn btn-secondary" onClick={onOpenSrs}>
             <Brain size={16} />
             <span>SRS Deck</span>

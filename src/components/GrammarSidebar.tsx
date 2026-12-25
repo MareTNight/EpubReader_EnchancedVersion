@@ -43,14 +43,17 @@ interface GrammarSidebarProps {
   onSetStudyStatus: (key: string, status: StudyStatus) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   minedKeys: Set<string>;
-  onMineGrammar: (gp: {
-    key: string;
-    headword: string;
-    reading: string;
-    jlpt: JlptLevel;
-    meaning: string;
-    sentenceJp?: string;
-  }) => void;
+  onMineGrammar: (
+    gp: {
+      key: string;
+      headword: string;
+      reading: string;
+      jlpt: JlptLevel;
+      meaning: string;
+      sentenceJp?: string;
+    },
+    target?: 'local' | 'anki' | 'both'
+  ) => void;
   onCompanionReact: (mood: CompanionMood, message?: string) => void;
 }
 
@@ -192,15 +195,18 @@ export const GrammarSidebar: React.FC<GrammarSidebarProps> = ({
     const st = studyStatuses[activeGrammarKey] || 'none';
     const isMined = minedKeys.has(`grammar:${activeGrammarKey}`);
 
-    const handleMineCurrent = () => {
-      onMineGrammar({
-        key: activeGrammarKey,
-        headword: detail?.headword || activeFromPage?.headword || activeGrammarKey,
-        reading: detail?.reading || activeFromPage?.reading || '',
-        jlpt: detail?.jlpt || activeFromPage?.jlpt || 'other',
-        meaning: activeFromPage?.shortMeaning || '',
-        sentenceJp: activeFromPage?.occurrences[0]?.sentenceText || '',
-      });
+    const handleMineCurrent = (target: 'local' | 'anki' | 'both' = 'local') => {
+      onMineGrammar(
+        {
+          key: activeGrammarKey,
+          headword: detail?.headword || activeFromPage?.headword || activeGrammarKey,
+          reading: detail?.reading || activeFromPage?.reading || '',
+          jlpt: detail?.jlpt || activeFromPage?.jlpt || 'other',
+          meaning: activeFromPage?.shortMeaning || '',
+          sentenceJp: activeFromPage?.occurrences[0]?.sentenceText || '',
+        },
+        target
+      );
     };
 
     return (
@@ -228,12 +234,23 @@ export const GrammarSidebar: React.FC<GrammarSidebarProps> = ({
             <button
               type="button"
               className={`status-chip ${isMined ? 'active-known' : ''}`}
-              onClick={handleMineCurrent}
-              title={isVi ? 'Thêm vào Deck FSRS-5' : 'Add to FSRS-5 Deck'}
+              onClick={() => handleMineCurrent('local')}
+              title={isVi ? 'Thêm vào Deck FSRS-6' : 'Add to FSRS-6 Deck'}
             >
               <PlusCircle size={13} />
               <span>{isMined ? 'Deck ✓' : '+ Deck'}</span>
             </button>
+            {settings.ankiConnect?.enabled && (
+              <button
+                type="button"
+                className="status-chip anki-push-chip"
+                onClick={() => handleMineCurrent('anki')}
+                title={isVi ? 'Đẩy trực tiếp sang Anki Desktop' : 'Push directly to external Anki'}
+              >
+                <PlusCircle size={13} />
+                <span>+ Anki</span>
+              </button>
+            )}
             <button
               type="button"
               className={`status-chip ${st === 'known' ? 'active-known' : ''}`}

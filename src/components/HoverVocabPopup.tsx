@@ -23,7 +23,11 @@ interface HoverVocabPopupProps {
   vocabStatuses: Record<string, StudyStatus>;
   minedKeys: Set<string>;
   onSetVocabStatus: (vocabId: string, status: StudyStatus) => void;
-  onMineHoverMatch: (match: HoverLookupMatch, contextSentence: string) => void;
+  onMineHoverMatch: (
+    match: HoverLookupMatch,
+    contextSentence: string,
+    target?: 'local' | 'anki' | 'both'
+  ) => void;
   onOpenGrammar: (grammarKey: string) => void;
   onTranslateSentence: (sentence: string) => void;
   onClose: () => void;
@@ -462,12 +466,27 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
                   <button
                     type="button"
                     className={`mini-deck-btn ${isMined ? 'mined' : ''}`}
-                    onClick={() => onMineHoverMatch(m, contextSentence)}
+                    onClick={() => onMineHoverMatch(m, contextSentence, 'local')}
                     title="Add to FSRS-6 Deck"
                   >
                     <PlusCircle size={12} />
                     <span>{isMined ? '✓' : 'Deck'}</span>
                   </button>
+                  {settings.ankiConnect?.enabled && (
+                    <button
+                      type="button"
+                      className="mini-deck-btn mini-anki-btn"
+                      onClick={() => onMineHoverMatch(m, contextSentence, 'anki')}
+                      title={
+                        isVi
+                          ? `Đẩy trực tiếp vào Anki Desktop (${settings.ankiConnect.deckName || 'AnkiConnect'})`
+                          : `Push directly to external Anki (${settings.ankiConnect.deckName || 'AnkiConnect'})`
+                      }
+                    >
+                      <PlusCircle size={12} />
+                      <span>Anki</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={`mini-status-btn ${st === 'known' ? 'active-known' : ''}`}
