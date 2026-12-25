@@ -57,6 +57,8 @@ interface ReaderViewProps {
   dictReady: boolean;
   vocabReady: boolean;
   minedKeys: Set<string>;
+  ankiAddedKeys?: Set<string>;
+  ankiPendingKeys?: Set<string>;
   dueCardsCount: number;
   onBackToLibrary: () => void;
   onOpenSrs: () => void;
@@ -91,6 +93,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   dictReady,
   vocabReady,
   minedKeys,
+  ankiAddedKeys,
+  ankiPendingKeys,
   dueCardsCount,
   onBackToLibrary,
   onOpenSrs,
@@ -1055,6 +1059,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                     onSetStudyStatus={onSetStudyStatus}
                     onUpdateSettings={onUpdateSettings}
                     minedKeys={minedKeys}
+                    ankiAddedKeys={ankiAddedKeys}
+                    ankiPendingKeys={ankiPendingKeys}
                     onMineGrammar={(gp, target) =>
                       onMineCard({
                         kind: 'grammar',
@@ -1080,6 +1086,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
                     dictReady={vocabReady}
                     vocabStatuses={vocabStatuses}
                     minedKeys={minedKeys}
+                    ankiAddedKeys={ankiAddedKeys}
+                    ankiPendingKeys={ankiPendingKeys}
                     onSetVocabStatus={onSetVocabStatus}
                     onUpdateSettings={onUpdateSettings}
                     onMineVocab={(v: VocabEntryResult, target) =>
@@ -1146,6 +1154,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           settings={settings}
           vocabStatuses={vocabStatuses}
           minedKeys={minedKeys}
+          ankiAddedKeys={ankiAddedKeys}
+          ankiPendingKeys={ankiPendingKeys}
           onSetVocabStatus={onSetVocabStatus}
           onMineHoverMatch={(m: HoverLookupMatch, sentence: string, target) =>
             onMineCard({

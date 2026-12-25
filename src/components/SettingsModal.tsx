@@ -669,11 +669,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         setAnkiMsg(
                           res.created
                             ? isVi
-                              ? `✨ Đã cài xong mẫu thẻ "${res.modelName}" (giao diện tối Anki + Pitch Accent) vào Anki của bạn!`
-                              : `✨ Installed "${res.modelName}" Note Type into Anki!`
+                              ? `✨ Đã cài xong mẫu thẻ "${res.modelName}" (giao diện Core10k Mincho + Furigana + 2 nút Audio Từ & Câu) vào Anki!`
+                              : `✨ Installed "${res.modelName}" Core10k-style Note Type into Anki!`
                             : isVi
-                              ? `✓ Mẫu thẻ "${res.modelName}" đã có sẵn trong Anki và đã được tự động chọn!`
-                              : `✓ "${res.modelName}" already exists in Anki and is now selected!`
+                              ? `✓ Đã cập nhật mẫu thẻ "${res.modelName}" sang giao diện Core10k mới nhất (Furigana + 2 nút Audio Từ & Câu)!`
+                              : `✓ Updated "${res.modelName}" to latest Core10k-style template (Furigana + Word & Sentence Audio)!`
                         );
                       } catch (err) {
                         setAnkiMsg(err instanceof Error ? err.message : String(err));

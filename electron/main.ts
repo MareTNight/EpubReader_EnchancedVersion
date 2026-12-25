@@ -524,31 +524,55 @@ function registerIpcHandlers(): void {
     return installTtsuNoteType(url || cfg.url, apiKey !== undefined ? apiKey : cfg.apiKey);
   });
 
-  ipcMain.handle('anki:addCard', (_e, payload: AnkiCardPayload) => {
+  const enrichWithFurigana = async (payload: AnkiCardPayload): Promise<AnkiCardPayload> => {
+    if (!payload.sentenceJp || payload.sentenceFuriganaHtml) return payload;
+    try {
+      const furi = (await callWorker('buildFurigana', {
+        sentence: payload.sentenceJp,
+        targetWord: payload.expression,
+        targetReading: payload.reading || '',
+      })) as { rubyHtml: string; ankiBracket: string };
+      return {
+        ...payload,
+        sentenceFuriganaHtml: furi.rubyHtml,
+        sentenceAnkiFurigana: furi.ankiBracket,
+      };
+    } catch {
+      return payload;
+    }
+  };
+
+  ipcMain.handle('anki:addCard', async (_e, payload: AnkiCardPayload) => {
     const cfg = getAnkiConfig();
-    return pushCardToAnki(payload, cfg, audioEngine, getTtsConfig());
+    const enriched = await enrichWithFurigana(payload);
+    return pushCardToAnki(enriched, cfg, audioEngine, getTtsConfig());
   });
 
-  ipcMain.handle('anki:syncCards', (_e, opts: { deckId?: string; cardIds?: string[] }) => {
+  ipcMain.handle('anki:syncCards', async (_e, opts: { deckId?: string; cardIds?: string[] }) => {
     const cfg = getAnkiConfig();
     const allCards = srsStore.getCards(opts?.deckId);
     const idSet = opts?.cardIds && opts.cardIds.length > 0 ? new Set(opts.cardIds) : null;
     const targets = idSet ? allCards.filter((c) => idSet.has(c.id)) : allCards;
-    const payloads: AnkiCardPayload[] = targets.map((c) => ({
-      kind: c.kind,
-      expression: c.expression,
-      reading: c.reading,
-      jlpt: c.jlpt,
-      pitch: c.pitch,
-      meaning: c.meaning,
-      sentenceJp: c.sentenceJp,
-      sentenceVi: c.sentenceVi,
-      sentenceEn: c.sentenceEn,
-      extraExamples: c.extraExamples,
-      bookTitle: c.bookTitle,
-      notes: c.notes,
-      tags: c.tags,
-    }));
+    const payloads: AnkiCardPayload[] = [];
+    for (const c of targets) {
+      payloads.push(
+        await enrichWithFurigana({
+          kind: c.kind,
+          expression: c.expression,
+          reading: c.reading,
+          jlpt: c.jlpt,
+          pitch: c.pitch,
+          meaning: c.meaning,
+          sentenceJp: c.sentenceJp,
+          sentenceVi: c.sentenceVi,
+          sentenceEn: c.sentenceEn,
+          extraExamples: c.extraExamples,
+          bookTitle: c.bookTitle,
+          notes: c.notes,
+          tags: c.tags,
+        })
+      );
+    }
     return pushCardsBatchToAnki(payloads, cfg, audioEngine, getTtsConfig());
   });
 

@@ -767,4 +767,96 @@ export class CoreVocabEngine {
     }
     return chunks;
   }
+
+  /**
+   * Builds authentic Japanese Ruby HTML (`<ruby>指示<rt>しじ</rt></ruby>されたとおりに<ruby>進<rt>すす</rt></ruby>んでください。`)
+   * AND Anki bracket furigana (`指示[しじ]されたとおりに 進[すす]んでください。`) with smart okurigana stripping,
+   * highlighting the target word in warm amber (`ttsu-target`) just like Core10k Anki templates.
+   */
+  buildSentenceFurigana(
+    sentence: string,
+    targetWord: string,
+    targetReading: string,
+    tokenizer: TokenizerLike | null
+  ): { rubyHtml: string; ankiBracket: string } {
+    const clean = (sentence || '').trim();
+    if (!clean) return { rubyHtml: '', ankiBracket: '' };
+
+    const esc = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    const formatToken = (surface: string, hiraReading: string): { ruby: string; bracket: string } => {
+      if (!KANJI_RE.test(surface) || !hiraReading || hiraReading === surface) {
+        return { ruby: esc(surface), bracket: surface };
+      }
+      // Strip matching leading & trailing okurigana so furigana sits ONLY above Kanji characters
+      let surf = surface;
+      let rd = katakanaToHiragana(hiraReading);
+      let prefix = '';
+      let suffix = '';
+      while (surf.length > 0 && rd.length > 0 && !KANJI_RE.test(surf[0]) && surf[0] === rd[0]) {
+        prefix += surf[0];
+        surf = surf.slice(1);
+        rd = rd.slice(1);
+      }
+      while (
+        surf.length > 0 &&
+        rd.length > 0 &&
+        !KANJI_RE.test(surf[surf.length - 1]) &&
+        surf[surf.length - 1] === rd[rd.length - 1]
+      ) {
+        suffix = surf[surf.length - 1] + suffix;
+        surf = surf.slice(0, -1);
+        rd = rd.slice(0, -1);
+      }
+      if (!surf || !rd || !KANJI_RE.test(surf)) {
+        return { ruby: esc(surface), bracket: surface };
+      }
+      return {
+        ruby: `${esc(prefix)}<ruby>${esc(surf)}<rt>${esc(rd)}</rt></ruby>${esc(suffix)}`,
+        bracket: `${prefix}${surf}[${rd}]${suffix}`,
+      };
+    };
+
+    const tokenizeSlice = (slice: string): { ruby: string; bracket: string } => {
+      if (!slice) return { ruby: '', bracket: '' };
+      if (!tokenizer) return { ruby: esc(slice), bracket: slice };
+      const tokens = tokenizer.tokenize(slice);
+      let ruby = '';
+      let bracket = '';
+      for (const tok of tokens) {
+        const surf = tok.surface_form || '';
+        const rd = tok.reading && tok.reading !== '*' ? katakanaToHiragana(tok.reading) : '';
+        const f = formatToken(surf, rd);
+        ruby += f.ruby;
+        // Anki's {{furigana:}} filter expects a space before kanji[reading] when preceded by non-space
+        if (f.bracket.includes('[') && bracket.length > 0 && !bracket.endsWith(' ')) {
+          bracket += ' ' + f.bracket;
+        } else {
+          bracket += f.bracket;
+        }
+      }
+      return { ruby, bracket };
+    };
+
+    const target = (targetWord || '').trim();
+    const targetIdx = target ? clean.indexOf(target) : -1;
+    if (targetIdx < 0) {
+      const full = tokenizeSlice(clean);
+      return { rubyHtml: full.ruby, ankiBracket: full.bracket };
+    }
+
+    const before = tokenizeSlice(clean.slice(0, targetIdx));
+    const after = tokenizeSlice(clean.slice(targetIdx + target.length));
+    const targetFmt = targetReading
+      ? formatToken(target, katakanaToHiragana(targetReading))
+      : tokenizeSlice(target);
+
+    const rubyHtml = `${before.ruby}<span class="ttsu-target" style="color:#b86b2b;">${targetFmt.ruby}</span>${after.ruby}`;
+    const targetB = targetFmt.bracket;
+    const midSpace = targetB.includes('[') && before.bracket.length > 0 && !before.bracket.endsWith(' ') ? ' ' : '';
+    const ankiBracket = `${before.bracket}${midSpace}<span class="ttsu-target" style="color:#b86b2b;">${targetB}</span>${after.bracket}`;
+
+    return { rubyHtml, ankiBracket };
+  }
 }

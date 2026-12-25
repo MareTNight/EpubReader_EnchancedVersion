@@ -5,6 +5,7 @@ import {
   Check,
   GripHorizontal,
   Languages,
+  Loader2,
   PlusCircle,
   RotateCcw,
   Sparkles,
@@ -22,6 +23,8 @@ interface HoverVocabPopupProps {
   settings: AppSettings;
   vocabStatuses: Record<string, StudyStatus>;
   minedKeys: Set<string>;
+  ankiAddedKeys?: Set<string>;
+  ankiPendingKeys?: Set<string>;
   onSetVocabStatus: (vocabId: string, status: StudyStatus) => void;
   onMineHoverMatch: (
     match: HoverLookupMatch,
@@ -141,6 +144,8 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
   settings,
   vocabStatuses,
   minedKeys,
+  ankiAddedKeys,
+  ankiPendingKeys,
   onSetVocabStatus,
   onMineHoverMatch,
   onOpenGrammar,
@@ -426,7 +431,10 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
 
         {result.matches.map((m, idx) => {
           const st = vocabStatuses[m.id] || 'none';
-          const isMined = minedKeys.has(`vocab:${m.id}`);
+          const srcKey = `vocab:${m.id}`;
+          const isMined = minedKeys.has(srcKey);
+          const isAnkiAdded = Boolean(ankiAddedKeys?.has(srcKey));
+          const isAnkiPending = Boolean(ankiPendingKeys?.has(srcKey));
           return (
             <div key={m.id} className={`popup-entry ${idx > 0 ? 'popup-entry-sep' : ''}`}>
               <div className="popup-entry-head">
@@ -475,16 +483,37 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
                   {settings.ankiConnect?.enabled && (
                     <button
                       type="button"
-                      className="mini-deck-btn mini-anki-btn"
+                      className={`mini-deck-btn mini-anki-btn ${isAnkiAdded ? 'anki-added' : ''}`}
+                      disabled={isAnkiPending}
                       onClick={() => onMineHoverMatch(m, contextSentence, 'anki')}
                       title={
-                        isVi
-                          ? `Đẩy trực tiếp vào Anki Desktop (${settings.ankiConnect.deckName || 'AnkiConnect'})`
-                          : `Push directly to external Anki (${settings.ankiConnect.deckName || 'AnkiConnect'})`
+                        isAnkiAdded
+                          ? isVi
+                            ? 'Đã thêm vào Anki Desktop'
+                            : 'Added to external Anki'
+                          : isVi
+                            ? `Đẩy trực tiếp vào Anki Desktop (${settings.ankiConnect.deckName || 'AnkiConnect'})`
+                            : `Push directly to external Anki (${settings.ankiConnect.deckName || 'AnkiConnect'})`
                       }
                     >
-                      <PlusCircle size={12} />
-                      <span>Anki</span>
+                      {isAnkiPending ? (
+                        <Loader2 size={12} className="spin" />
+                      ) : isAnkiAdded ? (
+                        <Check size={12} />
+                      ) : (
+                        <PlusCircle size={12} />
+                      )}
+                      <span>
+                        {isAnkiPending
+                          ? isVi
+                            ? 'Đang add...'
+                            : 'Adding...'
+                          : isAnkiAdded
+                            ? isVi
+                              ? 'Đã add Anki'
+                              : 'Added Anki'
+                            : 'Anki'}
+                      </span>
                     </button>
                   )}
                   <button

@@ -29,6 +29,8 @@ interface VocabTabProps {
   dictReady: boolean;
   vocabStatuses: Record<string, StudyStatus>;
   minedKeys: Set<string>;
+  ankiAddedKeys?: Set<string>;
+  ankiPendingKeys?: Set<string>;
   onSetVocabStatus: (vocabId: string, status: StudyStatus) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onMineVocab: (v: VocabEntryResult, target?: 'local' | 'anki' | 'both') => void;
@@ -56,6 +58,8 @@ export const VocabTab: React.FC<VocabTabProps> = ({
   dictReady,
   vocabStatuses,
   minedKeys,
+  ankiAddedKeys,
+  ankiPendingKeys,
   onSetVocabStatus,
   onUpdateSettings,
   onMineVocab,
@@ -122,7 +126,10 @@ export const VocabTab: React.FC<VocabTabProps> = ({
 
   if (activeVocab) {
     const st = vocabStatuses[activeVocab.id] || 'none';
-    const isMined = minedKeys.has(`vocab:${activeVocab.id}`);
+    const srcKey = `vocab:${activeVocab.id}`;
+    const isMined = minedKeys.has(srcKey);
+    const isAnkiAdded = Boolean(ankiAddedKeys?.has(srcKey));
+    const isAnkiPending = Boolean(ankiPendingKeys?.has(srcKey));
     return (
       <div className="sidebar-tab-body">
         <div className="detail-top-bar">
@@ -147,12 +154,27 @@ export const VocabTab: React.FC<VocabTabProps> = ({
             {settings.ankiConnect?.enabled && (
               <button
                 type="button"
-                className="status-chip anki-push-chip"
+                className={`status-chip anki-push-chip ${isAnkiAdded ? 'anki-added' : ''}`}
+                disabled={isAnkiPending}
                 onClick={() => onMineVocab(activeVocab, 'anki')}
                 title="Push directly to external Anki via AnkiConnect"
               >
-                <PlusCircle size={13} />
-                <span>+ Anki</span>
+                {isAnkiPending ? (
+                  <Loader2 size={13} className="spin" />
+                ) : isAnkiAdded ? (
+                  <Check size={13} />
+                ) : (
+                  <PlusCircle size={13} />
+                )}
+                <span>
+                  {isAnkiPending
+                    ? '...'
+                    : isAnkiAdded
+                      ? settings.language === 'vi'
+                        ? 'Đã add Anki'
+                        : 'Anki ✓'
+                      : '+ Anki'}
+                </span>
               </button>
             )}
             <button

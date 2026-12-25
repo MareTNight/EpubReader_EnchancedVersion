@@ -40,7 +40,8 @@ interface WorkerRequest {
     | 'hoverLookup'
     | 'searchVocab'
     | 'sampleGamePool'
-    | 'chunkSentence';
+    | 'chunkSentence'
+    | 'buildFurigana';
   payload?: Record<string, unknown>;
 }
 
@@ -191,6 +192,20 @@ parentPort.on('message', async (msg: WorkerRequest) => {
       const sentence = String(msg.payload?.sentence || '');
       const chunks = vocabEngine.chunkSentenceForScramble(sentence, grammarEngine.getTokenizer());
       parentPort!.postMessage({ id: msg.id, ok: true, result: chunks });
+      return;
+    }
+
+    if (msg.type === 'buildFurigana') {
+      const sentence = String(msg.payload?.sentence || '');
+      const targetWord = String(msg.payload?.targetWord || '');
+      const targetReading = String(msg.payload?.targetReading || '');
+      const res = vocabEngine.buildSentenceFurigana(
+        sentence,
+        targetWord,
+        targetReading,
+        grammarEngine.getTokenizer()
+      );
+      parentPort!.postMessage({ id: msg.id, ok: true, result: res });
       return;
     }
 

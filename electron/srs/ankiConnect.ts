@@ -1,9 +1,12 @@
 /**
  * External Anki Desktop Bridge via AnkiConnect v6 (http://127.0.0.1:8765)
  *
- * Runs inside the Electron Main Process (Node.js), so requests to AnkiConnect
- * have ZERO browser CORS restrictions and work immediately with the user's
- * existing AnkiConnect config without touching webCorsOriginList.
+ * Runs inside Electron Main Process (Node.js) -> ZERO CORS issues.
+ * Supports:
+ * - Separate Word Audio ({word_audio}) + Sentence Audio ({sentence_audio}) MP3 upload
+ * - Real Kuromoji Ruby Furigana ({sentence_furigana}) & Anki bracket furigana ({sentence_anki_furigana})
+ * - Core10k Editorial Dark Serif card design ("Ttsu Immersion Pro") matching user's exact Anki aesthetic
+ * - Smart Auto-Map for Core10k, Lapis, JP Mining Note, Yomitan, and Basic 2-field models
  */
 
 import http from 'node:http';
@@ -47,6 +50,8 @@ export interface AnkiCardPayload {
   pitch?: number[];
   meaning: string;
   sentenceJp?: string;
+  sentenceFuriganaHtml?: string;
+  sentenceAnkiFurigana?: string;
   sentenceVi?: string;
   sentenceEn?: string;
   extraExamples?: Array<{ jp: string; en: string }>;
@@ -73,6 +78,8 @@ export interface AnkiConnectMetaResult {
 export interface AnkiPushResult {
   status: 'added' | 'duplicate' | 'error';
   noteId?: number;
+  wordAudioFile?: string;
+  sentenceAudioFile?: string;
   audioFile?: string;
   error?: string;
 }
@@ -86,33 +93,21 @@ export interface AnkiBatchPushResult {
 
 export const TTSU_ANKI_MODEL_NAME = 'Ttsu Immersion Pro';
 
-export const ANKI_PLACEHOLDER_OPTIONS: Array<{ token: string; labelVi: string; labelEn: string }> = [
-  { token: '', labelVi: '— Bỏ trống —', labelEn: '— Empty —' },
-  { token: '{expression}', labelVi: 'Từ / Mẫu ngữ pháp ({expression})', labelEn: 'Expression ({expression})' },
-  { token: '{reading}', labelVi: 'Cách đọc Kana ({reading})', labelEn: 'Reading Kana ({reading})' },
-  { token: '{furigana}', labelVi: 'Furigana ({furigana})', labelEn: 'Furigana ({furigana})' },
-  { token: '{meaning}', labelVi: 'Giải nghĩa ({meaning})', labelEn: 'Meaning ({meaning})' },
-  {
-    token: '{sentence_highlighted}',
-    labelVi: 'Câu ví dụ tô đỏ từ ({sentence_highlighted})',
-    labelEn: 'Highlighted Sentence ({sentence_highlighted})',
-  },
-  { token: '{sentence}', labelVi: 'Câu ví dụ gốc ({sentence})', labelEn: 'Plain Sentence ({sentence})' },
-  { token: '{sentence_cloze}', labelVi: 'Câu điền khuyết ({sentence_cloze})', labelEn: 'Cloze Sentence ({sentence_cloze})' },
-  {
-    token: '{translation_bilingual}',
-    labelVi: 'Bản dịch VI + EN ({translation_bilingual})',
-    labelEn: 'VI + EN Translation ({translation_bilingual})',
-  },
-  { token: '{translation_vi}', labelVi: 'Bản dịch Tiếng Việt ({translation_vi})', labelEn: 'Vietnamese ({translation_vi})' },
-  { token: '{translation_en}', labelVi: 'Bản dịch Tiếng Anh ({translation_en})', labelEn: 'English ({translation_en})' },
-  { token: '{audio}', labelVi: 'Âm thanh MP3 ({audio})', labelEn: 'Audio MP3 ({audio})' },
-  { token: '{pitch_html}', labelVi: 'Pitch Accent màu ({pitch_html})', labelEn: 'Pitch Accent HTML ({pitch_html})' },
-  { token: '{pitch}', labelVi: 'Số Pitch Accent ({pitch})', labelEn: 'Pitch Number ({pitch})' },
-  { token: '{jlpt}', labelVi: 'Cấp độ JLPT ({jlpt})', labelEn: 'JLPT Level ({jlpt})' },
-  { token: '{extra_examples}', labelVi: 'Câu ví dụ Tatoeba ({extra_examples})', labelEn: 'Extra Examples ({extra_examples})' },
-  { token: '{book}', labelVi: 'Tên sách EPUB ({book})', labelEn: 'Book Title ({book})' },
-  { token: '{notes}', labelVi: 'Ghi chú ({notes})', labelEn: 'Notes ({notes})' },
+const TTSU_MODEL_FIELDS = [
+  'Expression',
+  'Reading',
+  'Meaning',
+  'FrontPrompt',
+  'BackSentenceFurigana',
+  'TranslationVi',
+  'TranslationEn',
+  'WordAudio',
+  'SentenceAudio',
+  'Pitch',
+  'JLPT',
+  'Kind',
+  'BookSource',
+  'Notes',
 ];
 
 function escapeHtml(raw: string): string {
@@ -125,8 +120,8 @@ function escapeHtml(raw: string): string {
 
 function cleanSpeechText(text: string): string {
   return (text || '')
-    .replace(/^[\s…⋯.・、，；]+/, '')
-    .replace(/[\s…⋯.・、，；]+$/, '')
+    .replace(/^[\s…⋯.・、，；「」『』]+/, '')
+    .replace(/[\s…⋯.・、，；「」『』]+$/, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -179,7 +174,11 @@ export async function invokeAnkiConnect<T = unknown>(
               resolve(json.result);
             }
           } catch (err) {
-            reject(new Error(`Invalid AnkiConnect response: ${err instanceof Error ? err.message : raw.slice(0, 120)}`));
+            reject(
+              new Error(
+                `Invalid AnkiConnect response: ${err instanceof Error ? err.message : raw.slice(0, 120)}`
+              )
+            );
           }
         });
       }
@@ -247,64 +246,80 @@ export async function getAnkiMetadata(
   }
 }
 
-/**
- * Intelligently maps arbitrary Anki Note Type field names (Core10k, Lapis, JP Mining Note,
- * Yomitan, Basic, or Ttsu Immersion Pro) to Ttsu placeholders.
- */
 export function guessAnkiFieldMap(fields: string[]): Record<string, string> {
   const map: Record<string, string> = {};
   if (!fields || fields.length === 0) return map;
 
-  // Exact match for Ttsu Immersion Pro
-  if (fields.includes('Expression') && fields.includes('BackSentence') && fields.includes('PitchHtml')) {
+  if (fields.includes('Expression') && fields.includes('BackSentenceFurigana') && fields.includes('WordAudio')) {
     return {
       Expression: '{expression}',
       Reading: '{reading}',
-      PitchHtml: '{pitch_html}',
-      JLPT: '{jlpt}',
-      Kind: '{kind}',
       Meaning: '{meaning}',
       FrontPrompt: '{sentence_highlighted}',
-      BackSentence: '{sentence_highlighted}',
+      BackSentenceFurigana: '{sentence_furigana}',
       TranslationVi: '{translation_vi}',
       TranslationEn: '{translation_en}',
-      ExtraExamples: '{extra_examples}',
-      Audio: '{audio}',
+      WordAudio: '{word_audio}',
+      SentenceAudio: '{sentence_audio}',
+      Pitch: '{pitch}',
+      JLPT: '{jlpt}',
+      Kind: '{kind}',
       BookSource: '{book}',
       Notes: '{notes}',
     };
   }
 
-  // Basic 2-field Anki Note Type
+  // Basic 2-field Anki Note Type -> render clean Core10k editorial card directly!
   if (fields.length === 2 && fields[0].toLowerCase() === 'front' && fields[1].toLowerCase() === 'back') {
     return {
-      Front: '{expression}<br><br>{sentence_highlighted}',
-      Back: '{reading} {pitch_html}<br><b>{meaning}</b><br><br>{translation_bilingual}<br>{audio}',
+      Front: '{basic_front}',
+      Back: '{basic_back}',
     };
   }
 
   let assignedExpr = false;
   for (const field of fields) {
     const f = field.toLowerCase().replace(/[\s_-]+/g, '');
-    if (f === 'expression' || f === 'word' || f === 'vocab' || f === 'vocabulary' || f === 'targetword' || f === 'kanji' || f === 'front') {
+    if (
+      f === 'expression' ||
+      f === 'word' ||
+      f === 'vocab' ||
+      f === 'vocabulary' ||
+      f === 'targetword' ||
+      f === 'kanji' ||
+      f === 'vocabkanji' ||
+      f === 'front'
+    ) {
       map[field] = '{expression}';
       assignedExpr = true;
-    } else if (f === 'furigana' || f === 'wordreading' || f === 'reading' || f === 'kana' || f === 'hiragana' || f === 'vocabkana') {
+    } else if (
+      f === 'vocabfurigana' ||
+      f === 'furigana' ||
+      f === 'wordreading' ||
+      f === 'reading' ||
+      f === 'kana' ||
+      f === 'hiragana' ||
+      f === 'vocabkana'
+    ) {
       map[field] = f.includes('furigana') ? '{furigana}' : '{reading}';
-    } else if (f.includes('sentenceaudio') || f === 'audio' || f === 'sound' || f === 'wordaudio' || f.includes('audioclip')) {
-      map[field] = '{audio}';
-    } else if (f.includes('sentencemeaning') || f.includes('sentenceeng') || f === 'translationen' || f === 'english') {
+    } else if (f.includes('sentenceaudio') || f.includes('sentaudio') || f.includes('exampleaudio')) {
+      map[field] = '{sentence_audio}';
+    } else if (f.includes('wordaudio') || f.includes('vocabaudio') || f === 'audio' || f === 'sound' || f.includes('audioclip')) {
+      map[field] = '{word_audio}';
+    } else if (f.includes('sentfurigana') || f.includes('sentencefurigana') || f.includes('sentkana') || f === 'backsentencefurigana') {
+      map[field] = '{sentence_furigana}';
+    } else if (f.includes('senteng') || f.includes('sentencemeaning') || f.includes('sentenceeng') || f === 'translationen' || f === 'english') {
       map[field] = '{translation_en}';
     } else if (f.includes('translationvi') || f.includes('vietnamese')) {
       map[field] = '{translation_vi}';
     } else if (f.includes('translation')) {
       map[field] = '{translation_bilingual}';
-    } else if (f.includes('sentence') || f.includes('example') || f === 'context' || f === 'frontprompt') {
+    } else if (f === 'sentkanji' || f.includes('sentence') || f.includes('example') || f === 'context' || f === 'frontprompt') {
       map[field] = '{sentence_highlighted}';
-    } else if (f === 'meaning' || f === 'glossary' || f === 'definition' || f === 'maindefinition' || f === 'back' || f === 'englishmeaning') {
+    } else if (f === 'meaning' || f === 'glossary' || f === 'definition' || f === 'maindefinition' || f === 'vocabeng' || f === 'back' || f === 'englishmeaning') {
       map[field] = '{meaning}';
     } else if (f.includes('pitch') || f.includes('accent')) {
-      map[field] = f.includes('num') || f.includes('pos') ? '{pitch}' : '{pitch_html}';
+      map[field] = '{pitch}';
     } else if (f === 'jlpt' || f === 'level') {
       map[field] = '{jlpt}';
     } else if (f.includes('book') || f.includes('source') || f === 'miscinfo') {
@@ -316,7 +331,6 @@ export function guessAnkiFieldMap(fields: string[]): Record<string, string> {
     }
   }
 
-  // Ensure the very first field (Anki sort/duplicate key!) is never blank
   if (!assignedExpr && !map[fields[0]]) {
     map[fields[0]] = '{expression}';
   }
@@ -326,7 +340,8 @@ export function guessAnkiFieldMap(fields: string[]): Record<string, string> {
 export function formatCardFieldValue(
   template: string,
   card: AnkiCardPayload,
-  audioTag = ''
+  wordAudioTag = '',
+  sentenceAudioTag = ''
 ): string {
   if (!template) return '';
   const expr = card.expression || '';
@@ -335,6 +350,7 @@ export function formatCardFieldValue(
   const safeSentence = escapeHtml(sentence);
   const safeExpr = escapeHtml(expr);
 
+  // Core10k warm amber-orange target highlight (#b86b2b)
   let highlighted = safeSentence;
   let cloze = safeSentence;
   if (sentence && expr) {
@@ -342,15 +358,17 @@ export function formatCardFieldValue(
     if (idx >= 0) {
       highlighted =
         escapeHtml(sentence.slice(0, idx)) +
-        `<span class="ttsu-hit" style="color:#ef6358;font-weight:700;">${safeExpr}</span>` +
+        `<span class="ttsu-target" style="color:#b86b2b;">${safeExpr}</span>` +
         escapeHtml(sentence.slice(idx + expr.length));
       cloze =
         escapeHtml(sentence.slice(0, idx)) +
-        `<span class="cloze-blank" style="color:#ef6358;font-weight:800;">［　　　］</span>` +
+        `<span class="cloze-blank" style="color:#b86b2b;font-weight:700;">［　　　］</span>` +
         escapeHtml(sentence.slice(idx + expr.length));
     }
   }
 
+  const sentenceFurigana = card.sentenceFuriganaHtml || highlighted;
+  const sentenceAnkiFurigana = card.sentenceAnkiFurigana || sentence;
   const furigana = reading && reading !== expr ? `${expr}[${reading}]` : expr;
   const pitchHtml = buildPitchAccentHtml(reading || expr, card.pitch || []);
   const pitchNum = card.pitch && card.pitch.length > 0 ? `[${card.pitch.join(', ')}]` : '';
@@ -360,8 +378,38 @@ export function formatCardFieldValue(
     .join('<hr style="border:none;border-top:1px solid rgba(255,255,255,0.1);margin:6px 0;">');
 
   const bilingualParts: string[] = [];
-  if (card.sentenceVi) bilingualParts.push(`🇻🇳 ${escapeHtml(card.sentenceVi)}`);
-  if (card.sentenceEn) bilingualParts.push(`🇬🇧 ${escapeHtml(card.sentenceEn)}`);
+  if (card.sentenceVi) bilingualParts.push(escapeHtml(card.sentenceVi));
+  if (card.sentenceEn) bilingualParts.push(escapeHtml(card.sentenceEn));
+  const bilingualText = bilingualParts.join('<br>');
+
+  const combinedAudio = [wordAudioTag, sentenceAudioTag].filter(Boolean).join(' ');
+
+  // Self-contained Core10k-style HTML for Anki's default 2-field Basic Note Type
+  const encodedExpr = encodeURIComponent(expr);
+  const badgeLabel = card.jlpt && card.jlpt !== 'other' ? card.jlpt : card.bookTitle || 'ttsu';
+  const basicFront = `<div style="text-align:left;max-width:760px;margin:0 auto;font-family:'Yu Mincho','Hiragino Mincho ProN','Noto Serif JP',serif;">
+  <div style="display:inline-block;padding:2px 7px;border-radius:4px;background:#1e1e1e;color:#d4d4d4;font-family:sans-serif;font-size:12px;font-weight:700;margin-bottom:8px;">${escapeHtml(badgeLabel)}</div>
+  <div style="font-size:34px;line-height:1.55;color:#f3f4f6;">${highlighted || `<span style="color:#b86b2b;">${safeExpr}</span>`}</div>
+</div>`;
+
+  const basicBack = `<div style="text-align:left;max-width:760px;margin:0 auto;font-family:'Yu Mincho','Hiragino Mincho ProN','Noto Serif JP',serif;">
+  ${sentenceFurigana ? `<div style="font-size:32px;line-height:1.7;color:#f3f4f6;margin-bottom:10px;">${sentenceFurigana}</div>` : ''}
+  ${bilingualText ? `<details style="margin:6px 0 16px;"><summary style="cursor:pointer;color:#7a3d40;font-size:20px;list-style:none;">SentEng</summary><div style="margin-top:6px;font-size:17px;color:#cbd5e1;line-height:1.55;">${bilingualText}</div></details>` : ''}
+  <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:26px;color:#f3f4f6;margin:14px 0 10px;">
+    <span>${wordAudioTag}</span>
+    <span>${sentenceAudioTag}</span>
+    <span>${escapeHtml(reading)}</span>
+    <span>【${safeExpr}】</span>
+  </div>
+  <div style="font-size:24px;color:#f3f4f6;line-height:1.5;margin-bottom:18px;">${escapeHtml(card.meaning || '')}</div>
+  <hr style="border:none;border-top:1px solid #525252;margin:14px 0 10px;">
+  <div style="text-align:center;font-size:16px;color:#7a3d40;">
+    <a href="https://jisho.org/search/${encodedExpr}" style="color:#7a3d40;text-decoration:none;">Jisho</a> ·
+    <a href="https://www.google.com/search?tbm=isch&q=${encodedExpr}" style="color:#7a3d40;text-decoration:none;">Images</a> ·
+    <a href="https://www.weblio.jp/content/${encodedExpr}" style="color:#7a3d40;text-decoration:none;">Weblio</a> ·
+    <a href="https://www.wadoku.de/search/${encodedExpr}" style="color:#7a3d40;text-decoration:none;">Wadoku</a>
+  </div>
+</div>`;
 
   const tokens: Record<string, string> = {
     '{expression}': safeExpr,
@@ -370,11 +418,15 @@ export function formatCardFieldValue(
     '{meaning}': escapeHtml(card.meaning || ''),
     '{sentence}': safeSentence,
     '{sentence_highlighted}': highlighted,
+    '{sentence_furigana}': sentenceFurigana,
+    '{sentence_anki_furigana}': sentenceAnkiFurigana,
     '{sentence_cloze}': cloze,
     '{translation_vi}': escapeHtml(card.sentenceVi || ''),
     '{translation_en}': escapeHtml(card.sentenceEn || ''),
-    '{translation_bilingual}': bilingualParts.join('<br>'),
-    '{audio}': audioTag,
+    '{translation_bilingual}': bilingualText,
+    '{word_audio}': wordAudioTag,
+    '{sentence_audio}': sentenceAudioTag,
+    '{audio}': combinedAudio,
     '{pitch_html}': pitchHtml,
     '{pitch}': escapeHtml(pitchNum),
     '{jlpt}': card.jlpt && card.jlpt !== 'other' ? card.jlpt : '',
@@ -382,6 +434,8 @@ export function formatCardFieldValue(
     '{extra_examples}': extraExamples,
     '{book}': escapeHtml(card.bookTitle || ''),
     '{notes}': escapeHtml(card.notes || ''),
+    '{basic_front}': basicFront,
+    '{basic_back}': basicBack,
   };
 
   let out = template;
@@ -394,30 +448,170 @@ export function formatCardFieldValue(
 }
 
 /**
- * Installs our dark matte retention-optimized "Ttsu Immersion Pro" Note Type directly
- * into external Anki via AnkiConnect `createModel`.
+ * Installs or updates our Core10k-inspired Editorial Dark Serif "Ttsu Immersion Pro" Note Type
+ * directly inside external Anki via AnkiConnect (matching Screenshot 2 pixel-for-pixel!).
  */
 export async function installTtsuNoteType(
   url: string,
   apiKey?: string
-): Promise<{ created: boolean; modelName: string; fields: string[] }> {
+): Promise<{ created: boolean; updated?: boolean; modelName: string; fields: string[] }> {
   const models = await invokeAnkiConnect<string[]>(url, 'modelNames', {}, apiKey);
-  const fields = [
-    'Expression',
-    'Reading',
-    'PitchHtml',
-    'JLPT',
-    'Kind',
-    'Meaning',
-    'FrontPrompt',
-    'BackSentence',
-    'TranslationVi',
-    'TranslationEn',
-    'ExtraExamples',
-    'Audio',
-    'BookSource',
-    'Notes',
-  ];
+
+  const css = `
+.card {
+  font-family: "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", "MS PMincho", Georgia, serif;
+  background: #2b2b2b;
+  color: #f2f2f2;
+  text-align: left;
+  padding: 20px 28px;
+  max-width: 820px;
+  margin: 0 auto;
+}
+.ttsu-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: #1a1a1a;
+  color: #e5e5e5;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+.ttsu-front-sent {
+  font-size: 36px;
+  line-height: 1.55;
+  color: #f4f4f4;
+  margin-bottom: 14px;
+}
+.ttsu-target {
+  color: #b86b2b;
+  font-weight: 500;
+}
+hr.ttsu-hr {
+  border: none;
+  border-top: 1px solid #595959;
+  margin: 16px 0;
+}
+.ttsu-furi-sent {
+  font-size: 36px;
+  line-height: 1.75;
+  color: #f4f4f4;
+  margin-bottom: 10px;
+}
+.ttsu-furi-sent ruby rt {
+  font-size: 14px;
+  color: #d4d4d4;
+}
+.ttsu-furi-sent .ttsu-target rt {
+  color: #b86b2b;
+}
+details.ttsu-sent-eng {
+  margin: 6px 0 18px;
+}
+details.ttsu-sent-eng summary {
+  cursor: pointer;
+  color: #7c3f42;
+  font-size: 22px;
+  list-style: none;
+  user-select: none;
+}
+details.ttsu-sent-eng summary::-webkit-details-marker {
+  display: none;
+}
+.ttsu-sent-trans {
+  margin-top: 8px;
+  font-size: 18px;
+  line-height: 1.55;
+  color: #d4d4d8;
+}
+.ttsu-word-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 28px;
+  color: #f4f4f4;
+  margin: 12px 0 10px;
+}
+.ttsu-word-row .replay-button svg {
+  width: 28px;
+  height: 28px;
+}
+.ttsu-meaning {
+  font-size: 26px;
+  line-height: 1.5;
+  color: #f4f4f4;
+  margin-bottom: 18px;
+}
+.ttsu-notes {
+  font-size: 15px;
+  color: #a1a1aa;
+  margin-bottom: 12px;
+}
+.ttsu-links {
+  text-align: center;
+  font-size: 17px;
+  color: #7c3f42;
+  margin-top: 10px;
+}
+.ttsu-links a {
+  color: #7c3f42;
+  text-decoration: none;
+  margin: 0 4px;
+}
+.ttsu-links a:hover {
+  color: #b86b2b;
+  text-decoration: underline;
+}
+`;
+
+  const front = `
+{{#JLPT}}<div class="ttsu-badge">{{JLPT}}</div>{{/JLPT}}
+{{^JLPT}}{{#BookSource}}<div class="ttsu-badge">{{BookSource}}</div>{{/BookSource}}{{/JLPT}}
+<div class="ttsu-front-sent">
+  {{#FrontPrompt}}{{FrontPrompt}}{{/FrontPrompt}}
+  {{^FrontPrompt}}<span class="ttsu-target">{{Expression}}</span>{{/FrontPrompt}}
+</div>
+`;
+
+  const back = `
+{{FrontSide}}
+<hr class="ttsu-hr">
+{{#BackSentenceFurigana}}
+<div class="ttsu-furi-sent">{{BackSentenceFurigana}}</div>
+{{/BackSentenceFurigana}}
+{{#TranslationEn}}
+<details class="ttsu-sent-eng">
+  <summary>SentEng</summary>
+  <div class="ttsu-sent-trans">
+    {{#TranslationVi}}<div>🇻🇳 {{TranslationVi}}</div>{{/TranslationVi}}
+    <div>🇬🇧 {{TranslationEn}}</div>
+  </div>
+</details>
+{{/TranslationEn}}
+{{^TranslationEn}}{{#TranslationVi}}
+<details class="ttsu-sent-eng">
+  <summary>SentVi</summary>
+  <div class="ttsu-sent-trans">🇻🇳 {{TranslationVi}}</div>
+</details>
+{{/TranslationVi}}{{/TranslationEn}}
+
+<div class="ttsu-word-row">
+  <span title="Word Audio">{{WordAudio}}</span>
+  <span title="Sentence Audio">{{SentenceAudio}}</span>
+  <span>{{Reading}}</span>
+  <span>【{{Expression}}】</span>
+</div>
+
+<div class="ttsu-meaning">{{Meaning}}</div>
+{{#Notes}}<div class="ttsu-notes">{{Notes}}</div>{{/Notes}}
+
+<hr class="ttsu-hr">
+<div class="ttsu-links">
+  <a href="https://jisho.org/search/{{Expression}}">Jisho</a>·<a href="https://www.google.com/search?tbm=isch&q={{Expression}}">Images</a>·<a href="https://www.weblio.jp/content/{{Expression}}">Weblio</a>·<a href="https://www.wadoku.de/search/{{Expression}}">Wadoku</a>
+</div>
+`;
 
   if (models.includes(TTSU_ANKI_MODEL_NAME)) {
     const existingFields = await invokeAnkiConnect<string[]>(
@@ -426,81 +620,98 @@ export async function installTtsuNoteType(
       { modelName: TTSU_ANKI_MODEL_NAME },
       apiKey
     );
-    return { created: false, modelName: TTSU_ANKI_MODEL_NAME, fields: existingFields };
+    // Ensure new Core10k fields exist on older installs
+    for (const needed of ['BackSentenceFurigana', 'WordAudio', 'SentenceAudio', 'Pitch']) {
+      if (!existingFields.includes(needed)) {
+        try {
+          await invokeAnkiConnect(
+            url,
+            'modelFieldAdd',
+            { modelName: TTSU_ANKI_MODEL_NAME, fieldName: needed },
+            apiKey
+          );
+          existingFields.push(needed);
+        } catch {
+          // ignore if AnkiConnect version doesn't support modelFieldAdd
+        }
+      }
+    }
+    try {
+      await invokeAnkiConnect(
+        url,
+        'updateModelStyling',
+        { model: { name: TTSU_ANKI_MODEL_NAME, css } },
+        apiKey
+      );
+      await invokeAnkiConnect(
+        url,
+        'updateModelTemplates',
+        {
+          model: {
+            name: TTSU_ANKI_MODEL_NAME,
+            templates: { 'Immersion Card': { Front: front, Back: back } },
+          },
+        },
+        apiKey
+      );
+    } catch {
+      // ignore if template name differs
+    }
+    return { created: false, updated: true, modelName: TTSU_ANKI_MODEL_NAME, fields: existingFields };
   }
-
-  const css = `
-.card {
-  font-family: "Yu Gothic", "Meiryo", "Noto Sans JP", sans-serif;
-  background: #1c1d22;
-  color: #f1f5f9;
-  text-align: center;
-  padding: 20px;
-}
-.ttsu-card {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 32px 28px;
-  border-radius: 16px;
-  background: #2e323c;
-  box-shadow: 0 12px 32px rgba(0,0,0,0.4);
-}
-.ttsu-expr { font-size: 38px; font-weight: 800; color: #ffffff; margin-bottom: 14px; }
-.ttsu-sent { font-size: 20px; line-height: 1.75; color: #e5e9f0; }
-.ttsu-hit { color: #ef6358; font-weight: 800; }
-.ttsu-meta { margin-top: 12px; font-size: 12px; color: #94a3b8; }
-.ttsu-divider { border: none; border-top: 1px solid rgba(255,255,255,0.12); margin: 20px 0; }
-.ttsu-back { text-align: left; }
-.ttsu-reading { font-size: 17px; color: #cbd5e1; margin-bottom: 6px; }
-.ttsu-meaning { font-size: 18px; font-weight: 700; color: #f8fafc; margin: 10px 0; }
-.ttsu-trans { padding: 10px 14px; border-radius: 10px; background: rgba(15,18,24,0.55); border-left: 3px solid #ef6358; font-size: 15px; line-height: 1.6; }
-.ttsu-notes { margin-top: 10px; font-size: 13px; color: #94a3b8; }
-.pitch-box { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 2px 8px; border-radius: 6px; background: rgba(255,255,255,0.08); }
-.pitch-heiban { color: #60a5fa; }
-.pitch-atamadaka { color: #f87171; }
-.pitch-nakadaka { color: #fbbf24; }
-.pitch-odaka { color: #34d399; }
-.mora.hi { border-top: 2px solid currentColor; }
-.mora.drop { border-right: 2px solid currentColor; padding-right: 2px; }
-`;
-
-  const front = `
-<div class="ttsu-card">
-  <div class="ttsu-expr">{{Expression}}</div>
-  {{#FrontPrompt}}<div class="ttsu-sent">{{FrontPrompt}}</div>{{/FrontPrompt}}
-  <div class="ttsu-meta">{{#JLPT}}[{{JLPT}}] {{/JLPT}}{{#BookSource}}📖 {{BookSource}}{{/BookSource}}</div>
-</div>
-`;
-
-  const back = `
-<div class="ttsu-card">
-  <div class="ttsu-expr">{{Expression}}</div>
-  {{#FrontPrompt}}<div class="ttsu-sent">{{FrontPrompt}}</div>{{/FrontPrompt}}
-  <hr class="ttsu-divider">
-  <div class="ttsu-back">
-    <div class="ttsu-reading">{{#Reading}}【{{Reading}}】{{/Reading}} {{PitchHtml}} {{Audio}}</div>
-    <div class="ttsu-meaning">{{Meaning}}</div>
-    {{#TranslationVi}}<div class="ttsu-trans">🇻🇳 {{TranslationVi}}{{#TranslationEn}}<br><span style="color:#94a3b8">🇬🇧 {{TranslationEn}}</span>{{/TranslationEn}}</div>{{/TranslationVi}}
-    {{^TranslationVi}}{{#TranslationEn}}<div class="ttsu-trans">🇬🇧 {{TranslationEn}}</div>{{/TranslationEn}}{{/TranslationVi}}
-    {{#Notes}}<div class="ttsu-notes">📝 {{Notes}}</div>{{/Notes}}
-    {{#ExtraExamples}}<div class="ttsu-notes" style="margin-top:12px;">{{ExtraExamples}}</div>{{/ExtraExamples}}
-  </div>
-</div>
-`;
 
   await invokeAnkiConnect(
     url,
     'createModel',
     {
       modelName: TTSU_ANKI_MODEL_NAME,
-      inOrderFields: fields,
+      inOrderFields: TTSU_MODEL_FIELDS,
       css,
       cardTemplates: [{ Name: 'Immersion Card', Front: front, Back: back }],
     },
     apiKey
   );
 
-  return { created: true, modelName: TTSU_ANKI_MODEL_NAME, fields };
+  return { created: true, modelName: TTSU_ANKI_MODEL_NAME, fields: TTSU_MODEL_FIELDS };
+}
+
+async function synthesizeAndStoreAudio(
+  text: string,
+  prefix: 'w' | 's',
+  reading: string | undefined,
+  isSingleWord: boolean,
+  config: AnkiConnectConfig,
+  audioEngine: JapaneseAudioEngine,
+  ttsConfig: TtsConfig
+): Promise<{ tag: string; filename?: string }> {
+  const clean = cleanSpeechText(text);
+  if (!clean) return { tag: '' };
+  try {
+    const spoken = await audioEngine.speak(
+      { text: clean, reading, isSingleWord },
+      ttsConfig
+    );
+    const match = /^data:audio\/([^;]+);base64,(.+)$/.exec(spoken.dataUrl || '');
+    if (!match) return { tag: '' };
+    const ext = match[1].includes('wav') ? 'wav' : 'mp3';
+    const b64 = match[2];
+    const hash = crypto
+      .createHash('sha1')
+      .update(`${prefix}:${clean}:${reading || ''}`)
+      .digest('hex')
+      .slice(0, 14);
+    const filename = `ttsu_${prefix}_${hash}.${ext}`;
+    await invokeAnkiConnect(
+      config.url,
+      'storeMediaFile',
+      { filename, data: b64 },
+      config.apiKey,
+      8000
+    );
+    return { tag: `[sound:${filename}]`, filename };
+  } catch {
+    return { tag: '' };
+  }
 }
 
 export async function pushCardToAnki(
@@ -517,10 +728,8 @@ export async function pushCardToAnki(
   }
 
   try {
-    // 1. Ensure target deck exists
     await invokeAnkiConnect(config.url, 'createDeck', { deck: config.deckName }, config.apiKey);
 
-    // 2. Determine fields (auto-guess if fieldMap is empty)
     let fieldMap = config.fieldMap || {};
     if (Object.keys(fieldMap).length === 0) {
       const modelFields = await invokeAnkiConnect<string[]>(
@@ -532,50 +741,66 @@ export async function pushCardToAnki(
       fieldMap = guessAnkiFieldMap(modelFields);
     }
 
-    // 3. Optionally synthesize/upload audio MP3 to Anki media collection
-    let audioTag = '';
-    let audioFileName: string | undefined;
-    const usesAudio =
-      config.includeAudio &&
-      Object.values(fieldMap).some((tmpl) => tmpl && tmpl.includes('{audio}'));
+    // Upgrade legacy 2-field Basic maps automatically to clean Core10k editorial layout
+    if (
+      Object.keys(fieldMap).length === 2 &&
+      'Front' in fieldMap &&
+      'Back' in fieldMap &&
+      fieldMap.Back.includes('{pitch_html}')
+    ) {
+      fieldMap = { Front: '{basic_front}', Back: '{basic_back}' };
+    }
 
-    if (usesAudio && audioEngine && ttsConfig) {
-      const speakSource = cleanSpeechText(card.sentenceJp || card.expression);
-      if (speakSource) {
-        try {
-          const spoken = await audioEngine.speak(
-            {
-              text: speakSource,
-              reading: card.reading,
-              isSingleWord: !card.sentenceJp,
-            },
-            ttsConfig
-          );
-          const match = /^data:audio\/([^;]+);base64,(.+)$/.exec(spoken.dataUrl || '');
-          if (match) {
-            const ext = match[1].includes('wav') ? 'wav' : 'mp3';
-            const b64 = match[2];
-            const hash = crypto.createHash('sha1').update(speakSource).digest('hex').slice(0, 14);
-            audioFileName = `ttsu_${hash}.${ext}`;
-            await invokeAnkiConnect(
-              config.url,
-              'storeMediaFile',
-              { filename: audioFileName, data: b64 },
-              config.apiKey,
-              8000
-            );
-            audioTag = `[sound:${audioFileName}]`;
-          }
-        } catch {
-          // Proceed gracefully even if audio synthesis fails offline
-        }
+    const mappedTemplates = Object.values(fieldMap).join(' ');
+    const needsWordAudio =
+      config.includeAudio &&
+      (mappedTemplates.includes('{word_audio}') ||
+        mappedTemplates.includes('{audio}') ||
+        mappedTemplates.includes('{basic_back}'));
+    const needsSentenceAudio =
+      config.includeAudio &&
+      Boolean(card.sentenceJp && cleanSpeechText(card.sentenceJp) !== cleanSpeechText(card.expression)) &&
+      (mappedTemplates.includes('{sentence_audio}') ||
+        mappedTemplates.includes('{audio}') ||
+        mappedTemplates.includes('{basic_back}'));
+
+    let wordAudioTag = '';
+    let wordAudioFile: string | undefined;
+    let sentenceAudioTag = '';
+    let sentenceAudioFile: string | undefined;
+
+    if (audioEngine && ttsConfig) {
+      if (needsWordAudio) {
+        const wRes = await synthesizeAndStoreAudio(
+          card.expression,
+          'w',
+          card.reading,
+          true,
+          config,
+          audioEngine,
+          ttsConfig
+        );
+        wordAudioTag = wRes.tag;
+        wordAudioFile = wRes.filename;
+      }
+      if (needsSentenceAudio && card.sentenceJp) {
+        const sRes = await synthesizeAndStoreAudio(
+          card.sentenceJp,
+          's',
+          undefined,
+          false,
+          config,
+          audioEngine,
+          ttsConfig
+        );
+        sentenceAudioTag = sRes.tag;
+        sentenceAudioFile = sRes.filename;
       }
     }
 
-    // 4. Build fields payload
     const fields: Record<string, string> = {};
     for (const [ankiField, tmpl] of Object.entries(fieldMap)) {
-      fields[ankiField] = formatCardFieldValue(tmpl, card, audioTag);
+      fields[ankiField] = formatCardFieldValue(tmpl, card, wordAudioTag, sentenceAudioTag);
     }
 
     const tags = Array.from(
@@ -603,7 +828,6 @@ export async function pushCardToAnki(
       tags,
     };
 
-    // 5. Fast duplicate pre-check so we return a friendly status
     if (!config.allowDuplicate) {
       const canAdd = await invokeAnkiConnect<boolean[]>(
         config.url,
@@ -612,7 +836,12 @@ export async function pushCardToAnki(
         config.apiKey
       );
       if (Array.isArray(canAdd) && canAdd[0] === false) {
-        return { status: 'duplicate', audioFile: audioFileName };
+        return {
+          status: 'duplicate',
+          wordAudioFile,
+          sentenceAudioFile,
+          audioFile: wordAudioFile || sentenceAudioFile,
+        };
       }
     }
 
@@ -626,7 +855,9 @@ export async function pushCardToAnki(
     return {
       status: 'added',
       noteId,
-      audioFile: audioFileName,
+      wordAudioFile,
+      sentenceAudioFile,
+      audioFile: wordAudioFile || sentenceAudioFile,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

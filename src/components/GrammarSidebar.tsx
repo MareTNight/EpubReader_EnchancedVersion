@@ -43,6 +43,8 @@ interface GrammarSidebarProps {
   onSetStudyStatus: (key: string, status: StudyStatus) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   minedKeys: Set<string>;
+  ankiAddedKeys?: Set<string>;
+  ankiPendingKeys?: Set<string>;
   onMineGrammar: (
     gp: {
       key: string;
@@ -86,6 +88,8 @@ export const GrammarSidebar: React.FC<GrammarSidebarProps> = ({
   onSetStudyStatus,
   onUpdateSettings,
   minedKeys,
+  ankiAddedKeys,
+  ankiPendingKeys,
   onMineGrammar,
   onCompanionReact,
 }) => {
@@ -193,7 +197,10 @@ export const GrammarSidebar: React.FC<GrammarSidebarProps> = ({
       analysis?.grammarPoints.find((g) => g.key === activeGrammarKey) ||
       analysis?.basicParticles.find((g) => g.key === activeGrammarKey);
     const st = studyStatuses[activeGrammarKey] || 'none';
-    const isMined = minedKeys.has(`grammar:${activeGrammarKey}`);
+    const srcKey = `grammar:${activeGrammarKey}`;
+    const isMined = minedKeys.has(srcKey);
+    const isAnkiAdded = Boolean(ankiAddedKeys?.has(srcKey));
+    const isAnkiPending = Boolean(ankiPendingKeys?.has(srcKey));
 
     const handleMineCurrent = (target: 'local' | 'anki' | 'both' = 'local') => {
       onMineGrammar(
@@ -243,12 +250,27 @@ export const GrammarSidebar: React.FC<GrammarSidebarProps> = ({
             {settings.ankiConnect?.enabled && (
               <button
                 type="button"
-                className="status-chip anki-push-chip"
+                className={`status-chip anki-push-chip ${isAnkiAdded ? 'anki-added' : ''}`}
+                disabled={isAnkiPending}
                 onClick={() => handleMineCurrent('anki')}
                 title={isVi ? 'Đẩy trực tiếp sang Anki Desktop' : 'Push directly to external Anki'}
               >
-                <PlusCircle size={13} />
-                <span>+ Anki</span>
+                {isAnkiPending ? (
+                  <Loader2 size={13} className="spin" />
+                ) : isAnkiAdded ? (
+                  <Check size={13} />
+                ) : (
+                  <PlusCircle size={13} />
+                )}
+                <span>
+                  {isAnkiPending
+                    ? '...'
+                    : isAnkiAdded
+                      ? isVi
+                        ? 'Đã add Anki'
+                        : 'Anki ✓'
+                      : '+ Anki'}
+                </span>
               </button>
             )}
             <button

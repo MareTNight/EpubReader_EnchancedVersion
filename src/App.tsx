@@ -67,9 +67,43 @@ export const App: React.FC = () => {
   const [vocabDictInfo, setVocabDictInfo] = useState<VocabDictionaryInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // SRS state
+  // SRS & External AnkiConnect state
   const [minedKeys, setMinedKeys] = useState<Set<string>>(new Set());
+  const [ankiAddedKeys, setAnkiAddedKeys] = useState<Set<string>>(() => {
+    try {
+      const raw = localStorage.getItem('ttsu_anki_added_keys_v1');
+      if (raw) return new Set<string>(JSON.parse(raw) as string[]);
+    } catch {
+      // ignore
+    }
+    return new Set<string>();
+  });
+  const [ankiPendingKeys, setAnkiPendingKeys] = useState<Set<string>>(new Set());
+  const [ankiToast, setAnkiToast] = useState<{
+    kind: 'ok' | 'info' | 'err';
+    text: string;
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [dueCardsCount, setDueCardsCount] = useState(0);
+
+  const showAnkiToast = useCallback((kind: 'ok' | 'info' | 'err', text: string) => {
+    setAnkiToast({ kind, text });
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setAnkiToast(null), 3600);
+  }, []);
+
+  const markAnkiAdded = useCallback((sourceKey: string) => {
+    setAnkiAddedKeys((prev) => {
+      const next = new Set(prev);
+      next.add(sourceKey);
+      try {
+        localStorage.setItem('ttsu_anki_added_keys_v1', JSON.stringify(Array.from(next).slice(-4000)));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   // Live2D Companion reaction state
   const [companionMood, setCompanionMood] = useState<CompanionMood>('idle');
@@ -207,41 +241,54 @@ export const App: React.FC = () => {
     }
 
     if (target === 'anki' || target === 'both') {
-      const ankiRes = await window.desktopApi.ankiAddCard({
-        kind: input.kind,
-        expression: input.expression,
-        reading: input.reading,
-        jlpt: input.jlpt,
-        pitch: input.pitch,
-        meaning: input.meaning,
-        sentenceJp: focusedSentenceJp,
-        sentenceVi,
-        sentenceEn,
-        extraExamples: input.extraExamples,
-        bookTitle: input.bookTitle,
+      setAnkiPendingKeys((prev) => {
+        const next = new Set(prev);
+        next.add(input.sourceKey);
+        return next;
       });
+      try {
+        const ankiRes = await window.desktopApi.ankiAddCard({
+          kind: input.kind,
+          expression: input.expression,
+          reading: input.reading,
+          jlpt: input.jlpt,
+          pitch: input.pitch,
+          meaning: input.meaning,
+          sentenceJp: focusedSentenceJp,
+          sentenceVi,
+          sentenceEn,
+          extraExamples: input.extraExamples,
+          bookTitle: input.bookTitle,
+        });
 
-      if (ankiRes.status === 'added') {
-        triggerCompanion(
-          'happy',
-          isVi
-            ? `🔗 Đã đẩy「${input.expression}」vào Anki Desktop!${target === 'both' ? ' (+ Deck)' : ''}`
-            : `🔗 Pushed "${input.expression}" to external Anki!${target === 'both' ? ' (+ Deck)' : ''}`
-        );
-      } else if (ankiRes.status === 'duplicate') {
-        triggerCompanion(
-          'encourage',
-          isVi
-            ? `「${input.expression}」đã tồn tại sẵn trong Anki Desktop!`
-            : `"${input.expression}" already exists in external Anki!`
-        );
-      } else {
-        triggerCompanion(
-          'encourage',
-          isVi
-            ? `Lỗi AnkiConnect: ${ankiRes.error || 'Hãy kiểm tra Anki Desktop đang mở'}`
-            : `AnkiConnect error: ${ankiRes.error || 'Check that Anki Desktop is open'}`
-        );
+        const deckLabel = settings.ankiConnect?.deckName || 'Anki';
+        if (ankiRes.status === 'added') {
+          markAnkiAdded(input.sourceKey);
+          const msg = isVi
+            ? `✓ Đã add「${input.expression}」vào Anki (${deckLabel})${target === 'both' ? ' + Deck' : ''}`
+            : `✓ Added "${input.expression}" to Anki (${deckLabel})${target === 'both' ? ' + Deck' : ''}`;
+          showAnkiToast('ok', msg);
+          triggerCompanion('happy', msg);
+        } else if (ankiRes.status === 'duplicate') {
+          markAnkiAdded(input.sourceKey);
+          const msg = isVi
+            ? `✓ 「${input.expression}」đã có sẵn trong Anki (${deckLabel})`
+            : `✓ "${input.expression}" is already in Anki (${deckLabel})`;
+          showAnkiToast('info', msg);
+          triggerCompanion('encourage', msg);
+        } else {
+          const msg = isVi
+            ? `Lỗi AnkiConnect: ${ankiRes.error || 'Hãy mở Anki Desktop'}`
+            : `AnkiConnect error: ${ankiRes.error || 'Make sure Anki Desktop is open'}`;
+          showAnkiToast('err', msg);
+          triggerCompanion('encourage', msg);
+        }
+      } finally {
+        setAnkiPendingKeys((prev) => {
+          const next = new Set(prev);
+          next.delete(input.sourceKey);
+          return next;
+        });
       }
       return;
     }
@@ -362,6 +409,8 @@ export const App: React.FC = () => {
             dictReady={Boolean(dictInfo?.loaded)}
             vocabReady={Boolean(vocabDictInfo?.loaded)}
             minedKeys={minedKeys}
+            ankiAddedKeys={ankiAddedKeys}
+            ankiPendingKeys={ankiPendingKeys}
             dueCardsCount={dueCardsCount}
             onBackToLibrary={() => {
               setActiveBook(null);
@@ -406,6 +455,20 @@ export const App: React.FC = () => {
       />
 
       <AudioControlBar language={settings.language} />
+
+      {ankiToast && (
+        <div className={`anki-toast-banner toast-${ankiToast.kind}`} role="status">
+          <span>{ankiToast.text}</span>
+          <button
+            type="button"
+            className="anki-toast-close"
+            onClick={() => setAnkiToast(null)}
+            aria-label="Close"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {settingsOpen && (
         <SettingsModal

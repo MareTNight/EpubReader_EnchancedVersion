@@ -112,8 +112,12 @@ describe('AnkiConnect v6 Bridge & Immersion Mini-Games Engine', () => {
     expect(mapped.Reading).toBe('{reading}');
     expect(mapped.Sentence).toBe('{sentence_highlighted}');
     expect(mapped.Glossary).toBe('{meaning}');
-    expect(mapped.Audio).toBe('{audio}');
-    expect(mapped.PitchAccent).toBe('{pitch_html}');
+    expect(mapped.Audio).toBe('{word_audio}');
+    expect(mapped.PitchAccent).toBe('{pitch}');
+
+    const basicMapped = guessAnkiFieldMap(['Front', 'Back']);
+    expect(basicMapped.Front).toBe('{basic_front}');
+    expect(basicMapped.Back).toBe('{basic_back}');
 
     const installed = await installTtsuNoteType(mockUrl);
     expect(installed.created).toBe(true);
@@ -139,8 +143,9 @@ describe('AnkiConnect v6 Bridge & Immersion Mini-Games Engine', () => {
         Reading: '{reading}',
         Sentence: '{sentence_highlighted}',
         Glossary: '{meaning}',
-        Audio: '{audio}',
-        PitchAccent: '{pitch_html}',
+        Audio: '{word_audio}',
+        SentenceAudio: '{sentence_audio}',
+        PitchAccent: '{pitch}',
       },
       tags: 'ttsu-reader',
       includeAudio: true,
@@ -167,9 +172,11 @@ describe('AnkiConnect v6 Bridge & Immersion Mini-Games Engine', () => {
     });
     expect(r1.status).toBe('added');
     expect(r1.noteId).toBeGreaterThan(1000);
-    expect(storedMedia.length).toBe(1);
-    expect(addedNotes[0].fields.Audio).toMatch(/^\[sound:ttsu_[a-f0-9]+\.mp3\]$/);
-    expect(addedNotes[0].fields.Sentence).toContain('color:#ef6358');
+    // BOTH word-only audio AND sentence audio uploaded separately!
+    expect(storedMedia.length).toBe(2);
+    expect(addedNotes[0].fields.Audio).toMatch(/^\[sound:ttsu_w_[a-f0-9]+\.mp3\]$/);
+    expect(addedNotes[0].fields.SentenceAudio).toMatch(/^\[sound:ttsu_s_[a-f0-9]+\.mp3\]$/);
+    expect(addedNotes[0].fields.Sentence).toContain('color:#b86b2b');
     expect(addedNotes[0].tags).toContain('jlpt::N4');
 
     // Second push of same expression -> detected as duplicate cleanly!
@@ -219,5 +226,16 @@ describe('AnkiConnect v6 Bridge & Immersion Mini-Games Engine', () => {
     );
     expect(chunks.length).toBeGreaterThanOrEqual(3);
     expect(chunks.join('')).toBe('放課後、職員室に来なさいと言われた。');
+
+    // Verify Kuromoji Ruby Furigana with okurigana stripping (matching Core10k Screenshot 2)
+    const furi = vocabEngine.buildSentenceFurigana(
+      '指示されたとおりに進んでください。',
+      '指示',
+      'しじ',
+      grammarEngine.getTokenizer()
+    );
+    expect(furi.rubyHtml).toContain('<ruby>指示<rt>しじ</rt></ruby>');
+    expect(furi.rubyHtml).toContain('<ruby>進<rt>すす</rt></ruby>ん');
+    expect(furi.rubyHtml).toContain('color:#b86b2b');
   }, 45_000);
 });
