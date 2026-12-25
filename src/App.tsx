@@ -264,9 +264,23 @@ export const App: React.FC = () => {
         const deckLabel = settings.ankiConnect?.deckName || 'Anki';
         if (ankiRes.status === 'added') {
           markAnkiAdded(input.sourceKey);
+          const audioInfo =
+            ankiRes.wordAudioFile && ankiRes.sentenceAudioFile
+              ? isVi
+                ? ' • 🔊 Từ + Câu'
+                : ' • 🔊 Word + Sent'
+              : ankiRes.wordAudioFile
+                ? isVi
+                  ? ' • 🔊 Từ'
+                  : ' • 🔊 Word'
+                : ankiRes.sentenceAudioFile
+                  ? isVi
+                    ? ' • 🔊 Câu'
+                    : ' • 🔊 Sent'
+                  : '';
           const msg = isVi
-            ? `✓ Đã add「${input.expression}」vào Anki (${deckLabel})${target === 'both' ? ' + Deck' : ''}`
-            : `✓ Added "${input.expression}" to Anki (${deckLabel})${target === 'both' ? ' + Deck' : ''}`;
+            ? `✓ Đã add「${input.expression}」vào Anki (${deckLabel})${audioInfo}${target === 'both' ? ' + Deck' : ''}`
+            : `✓ Added "${input.expression}" to Anki (${deckLabel})${audioInfo}${target === 'both' ? ' + Deck' : ''}`;
           showAnkiToast('ok', msg);
           triggerCompanion('happy', msg);
         } else if (ankiRes.status === 'duplicate') {

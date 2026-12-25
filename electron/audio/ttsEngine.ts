@@ -1,8 +1,10 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
+import { execFile } from 'node:child_process';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 export type VoicePreset =
@@ -184,6 +186,51 @@ async function fetchGoogleJapaneseTts(text: string): Promise<Buffer> {
   return buf;
 }
 
+/**
+ * 100% offline Windows SAPI5 Japanese TTS fallback so word/sentence audio
+ * NEVER comes back empty even when internet or online TTS endpoints fail.
+ */
+async function synthesizeWindowsOfflineJapaneseTts(text: string): Promise<Buffer> {
+  if (process.platform !== 'win32') {
+    throw new Error('Windows offline TTS is only available on win32');
+  }
+  const tmpWav = path.join(os.tmpdir(), `ttsu-sapi-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.wav`);
+  const safeText = text.slice(0, 180).replace(/'/g, "''");
+  const psScript = [
+    'Add-Type -AssemblyName System.Speech;',
+    '$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;',
+    '$v = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -like "ja*" } | Select-Object -First 1;',
+    'if ($v) { $s.SelectVoice($v.VoiceInfo.Name) };',
+    `$s.SetOutputToWaveFile('${tmpWav.replace(/'/g, "''")}');`,
+    `$s.Speak('${safeText}');`,
+    '$s.Dispose();',
+  ].join(' ');
+
+  await new Promise<void>((resolve, reject) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', psScript],
+      { timeout: 8000 },
+      (err) => {
+        if (err) reject(err);
+        else resolve();
+      }
+    );
+  });
+
+  try {
+    const buf = fs.readFileSync(tmpWav);
+    if (buf.length < 500) throw new Error('Empty Windows SAPI wav');
+    return buf;
+  } finally {
+    try {
+      fs.unlinkSync(tmpWav);
+    } catch {
+      // ignore cleanup
+    }
+  }
+}
+
 export class JapaneseAudioEngine {
   private readonly cacheDir: string;
 
@@ -299,11 +346,33 @@ export class JapaneseAudioEngine {
       }
     }
 
+    // 3b. Native JapanesePod101 fallback for single words if Edge Neural failed
+    if (!buf && req.isSingleWord && reading) {
+      try {
+        buf = await fetchJapanesePod101(text, reading);
+        mime = 'audio/mpeg';
+        provider = 'JapanesePod101 Native';
+      } catch {
+        // continue to Google TTS
+      }
+    }
+
     // 4. Google Japanese TTS fallback
     if (!buf) {
-      buf = await fetchGoogleJapaneseTts(speakTarget);
-      mime = 'audio/mpeg';
-      provider = 'Google Japanese TTS';
+      try {
+        buf = await fetchGoogleJapaneseTts(speakTarget);
+        mime = 'audio/mpeg';
+        provider = 'Google Japanese TTS';
+      } catch {
+        // continue to Windows offline SAPI5
+      }
+    }
+
+    // 5. 100% Offline Windows Japanese SAPI5 fallback (never returns empty audio!)
+    if (!buf) {
+      buf = await synthesizeWindowsOfflineJapaneseTts(reading && req.isSingleWord ? reading : speakTarget);
+      mime = 'audio/wav';
+      provider = 'Windows Offline Japanese TTS';
     }
 
     const outPath = mime === 'audio/wav' ? cachedWav : cachedMp3;

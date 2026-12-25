@@ -384,20 +384,24 @@ export function formatCardFieldValue(
 
   const combinedAudio = [wordAudioTag, sentenceAudioTag].filter(Boolean).join(' ');
 
-  // Self-contained Core10k-style HTML for Anki's default 2-field Basic Note Type
+  // Self-contained Core10k-style HTML for Anki's default 2-field Basic Note Type (clean, zero top badge)
   const encodedExpr = encodeURIComponent(expr);
-  const badgeLabel = card.jlpt && card.jlpt !== 'other' ? card.jlpt : card.bookTitle || 'ttsu';
   const basicFront = `<div style="text-align:left;max-width:760px;margin:0 auto;font-family:'Yu Mincho','Hiragino Mincho ProN','Noto Serif JP',serif;">
-  <div style="display:inline-block;padding:2px 7px;border-radius:4px;background:#1e1e1e;color:#d4d4d4;font-family:sans-serif;font-size:12px;font-weight:700;margin-bottom:8px;">${escapeHtml(badgeLabel)}</div>
   <div style="font-size:34px;line-height:1.55;color:#f3f4f6;">${highlighted || `<span style="color:#b86b2b;">${safeExpr}</span>`}</div>
 </div>`;
+
+  const audioButtonsHtml = [
+    wordAudioTag ? `<span class="ttsu-audio-word" title="Word Audio">${wordAudioTag}</span>` : '',
+    sentenceAudioTag ? `<span class="ttsu-audio-sent" title="Sentence Audio">${sentenceAudioTag}</span>` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   const basicBack = `<div style="text-align:left;max-width:760px;margin:0 auto;font-family:'Yu Mincho','Hiragino Mincho ProN','Noto Serif JP',serif;">
   ${sentenceFurigana ? `<div style="font-size:32px;line-height:1.7;color:#f3f4f6;margin-bottom:10px;">${sentenceFurigana}</div>` : ''}
   ${bilingualText ? `<details style="margin:6px 0 16px;"><summary style="cursor:pointer;color:#7a3d40;font-size:20px;list-style:none;">SentEng</summary><div style="margin-top:6px;font-size:17px;color:#cbd5e1;line-height:1.55;">${bilingualText}</div></details>` : ''}
   <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:26px;color:#f3f4f6;margin:14px 0 10px;">
-    <span>${wordAudioTag}</span>
-    <span>${sentenceAudioTag}</span>
+    ${audioButtonsHtml}
     <span>${escapeHtml(reading)}</span>
     <span>【${safeExpr}】</span>
   </div>
@@ -567,8 +571,6 @@ details.ttsu-sent-eng summary::-webkit-details-marker {
 `;
 
   const front = `
-{{#JLPT}}<div class="ttsu-badge">{{JLPT}}</div>{{/JLPT}}
-{{^JLPT}}{{#BookSource}}<div class="ttsu-badge">{{BookSource}}</div>{{/BookSource}}{{/JLPT}}
 <div class="ttsu-front-sent">
   {{#FrontPrompt}}{{FrontPrompt}}{{/FrontPrompt}}
   {{^FrontPrompt}}<span class="ttsu-target">{{Expression}}</span>{{/FrontPrompt}}
@@ -598,8 +600,8 @@ details.ttsu-sent-eng summary::-webkit-details-marker {
 {{/TranslationVi}}{{/TranslationEn}}
 
 <div class="ttsu-word-row">
-  <span title="Word Audio">{{WordAudio}}</span>
-  <span title="Sentence Audio">{{SentenceAudio}}</span>
+  {{#WordAudio}}<span title="Word Audio">{{WordAudio}}</span>{{/WordAudio}}
+  {{#SentenceAudio}}<span title="Sentence Audio">{{SentenceAudio}}</span>{{/SentenceAudio}}
   <span>{{Reading}}</span>
   <span>【{{Expression}}】</span>
 </div>
@@ -746,7 +748,7 @@ export async function pushCardToAnki(
       Object.keys(fieldMap).length === 2 &&
       'Front' in fieldMap &&
       'Back' in fieldMap &&
-      fieldMap.Back.includes('{pitch_html}')
+      (fieldMap.Back.includes('{pitch_html}') || fieldMap.Front.includes('{expression}'))
     ) {
       fieldMap = { Front: '{basic_front}', Back: '{basic_back}' };
     }
@@ -770,32 +772,34 @@ export async function pushCardToAnki(
     let sentenceAudioFile: string | undefined;
 
     if (audioEngine && ttsConfig) {
-      if (needsWordAudio) {
-        const wRes = await synthesizeAndStoreAudio(
-          card.expression,
-          'w',
-          card.reading,
-          true,
-          config,
-          audioEngine,
-          ttsConfig
-        );
-        wordAudioTag = wRes.tag;
-        wordAudioFile = wRes.filename;
-      }
-      if (needsSentenceAudio && card.sentenceJp) {
-        const sRes = await synthesizeAndStoreAudio(
-          card.sentenceJp,
-          's',
-          undefined,
-          false,
-          config,
-          audioEngine,
-          ttsConfig
-        );
-        sentenceAudioTag = sRes.tag;
-        sentenceAudioFile = sRes.filename;
-      }
+      const [wRes, sRes] = await Promise.all([
+        needsWordAudio
+          ? synthesizeAndStoreAudio(
+              card.expression,
+              'w',
+              card.reading,
+              true,
+              config,
+              audioEngine,
+              ttsConfig
+            )
+          : Promise.resolve({ tag: '', filename: undefined }),
+        needsSentenceAudio && card.sentenceJp
+          ? synthesizeAndStoreAudio(
+              card.sentenceJp,
+              's',
+              undefined,
+              false,
+              config,
+              audioEngine,
+              ttsConfig
+            )
+          : Promise.resolve({ tag: '', filename: undefined }),
+      ]);
+      wordAudioTag = wRes.tag;
+      wordAudioFile = wRes.filename;
+      sentenceAudioTag = sRes.tag;
+      sentenceAudioFile = sRes.filename;
     }
 
     const fields: Record<string, string> = {};

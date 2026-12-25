@@ -106,6 +106,8 @@ export interface AnkiConnectMetaResult {
 export interface AnkiPushResult {
   status: 'added' | 'duplicate' | 'error';
   noteId?: number;
+  wordAudioFile?: string;
+  sentenceAudioFile?: string;
   audioFile?: string;
   error?: string;
 }
