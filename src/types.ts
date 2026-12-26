@@ -422,6 +422,39 @@ export interface RetentionAnalytics {
   forecast14d: Array<{ dayOffset: number; label: string; count: number }>;
 }
 
+export interface JlptGrammarListItem {
+  key: string;
+  headword: string;
+  reading: string;
+  jlpt: JlptLevel;
+  shortMeaning: string;
+  sources: string[];
+  hasBunpro: boolean;
+}
+
+export interface JlptGrammarListResult {
+  items: JlptGrammarListItem[];
+  counts: Record<JlptLevel, number>;
+}
+
+export interface BunproClozeQuestion {
+  id: string;
+  grammarKey: string;
+  headword: string;
+  reading: string;
+  jlpt: JlptLevel;
+  meaning: string;
+  structure: string;
+  nuanceHint: string;
+  sentenceJp: string;
+  sentenceEn: string;
+  clozePrompt: string;
+  blankAnswer: string;
+  acceptedAnswers: string[];
+  distractors: string[];
+  source: string;
+}
+
 export interface DesktopApi {
   getLibrary: () => Promise<BookMeta[]>;
   addBookFromPath: (filePath: string) => Promise<BookMeta>;
@@ -569,7 +602,7 @@ export interface DesktopApi {
   ankiSyncCards: (opts: { deckId?: string; cardIds?: string[] }) => Promise<AnkiBatchPushResult>;
   ankiOpenBrowser: (query: string) => Promise<boolean>;
 
-  // Immersion Mini-Games Offline Pool & Sentence Tokenizer
+  // Immersion Mini-Games Offline Pool, JLPT Library & Bunpro Cloze Drill
   gamesGetPool: (opts?: {
     jlpt?: JlptLevel | 'all';
     limit?: number;
@@ -577,6 +610,21 @@ export interface DesktopApi {
     requireExamples?: boolean;
   }) => Promise<GamePoolResult>;
   gamesChunkSentence: (sentence: string) => Promise<string[]>;
+  listJlptGrammar: (opts?: {
+    jlpt?: JlptLevel | 'all';
+    query?: string;
+    bunproOnly?: boolean;
+  }) => Promise<JlptGrammarListResult>;
+  getBunproClozePool: (opts?: {
+    jlpt?: JlptLevel | 'all';
+    limit?: number;
+    keys?: string[];
+  }) => Promise<BunproClozeQuestion[]>;
+  buildSentenceFurigana: (
+    sentence: string,
+    targetWord?: string,
+    targetReading?: string
+  ) => Promise<{ rubyHtml: string; ankiBracket: string }>;
 
   // Cross-Device JSON Sync Backup / Restore
   exportBackupJson: () => Promise<string>;

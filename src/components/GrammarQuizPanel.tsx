@@ -9,6 +9,11 @@ import {
 import type { CompanionMood, GrammarEntryDetail, GrammarPointResult, UiLanguage } from '../types';
 import { buildGrammarQuizForEntry } from '../utils/grammarQuiz';
 import { SpeakButton } from './SpeakButton';
+import {
+  katakanaToHiragana,
+  normalizeReadingAnswer,
+  romajiToHiragana,
+} from '../utils/romajiToKana';
 
 interface GrammarQuizPanelProps {
   detail: GrammarEntryDetail;
@@ -74,17 +79,26 @@ export const GrammarQuizPanel: React.FC<GrammarQuizPanelProps> = ({
     e.preventDefault();
     if (submitted || !current) return;
     const cleanInput = typedInput.trim();
-    const ok =
-      cleanInput === current.correctAnswer ||
-      cleanInput === current.headword ||
-      (detail.reading && cleanInput === detail.reading);
+    const normInput = normalizeReadingAnswer(cleanInput);
+    const accepted = [
+      current.correctAnswer,
+      current.headword,
+      detail.reading || '',
+      ...(current.acceptedAnswers || []),
+    ].filter(Boolean);
+    const ok = accepted.some(
+      (ans) =>
+        cleanInput === ans ||
+        katakanaToHiragana(cleanInput) === katakanaToHiragana(ans) ||
+        (normInput && normInput === katakanaToHiragana(ans))
+    );
     setIsCorrect(Boolean(ok));
     setSubmitted(true);
     if (ok) {
       setScore((s) => s + 1);
       onCompanionReact('happy', isVi ? 'Gõ chính xác tuyệt đối!' : 'Perfect active recall!');
     } else {
-      onCompanionReact('encourage', isVi ? 'Đừng lo, thêm vào Deck ôn FSRS-5 nhé!' : 'Add to FSRS-5 Deck to master it!');
+      onCompanionReact('encourage', isVi ? 'Đừng lo, thêm vào Deck ôn FSRS-6 nhé!' : 'Add to FSRS-6 Deck to master it!');
     }
   };
 
@@ -179,16 +193,21 @@ export const GrammarQuizPanel: React.FC<GrammarQuizPanelProps> = ({
       </div>
 
       <div className="quiz-prompt-jp">{current!.promptJp}</div>
-      {current!.promptHint && <div className="quiz-hint">{current!.promptHint}</div>}
+      {current!.promptHint && <div className="quiz-hint">💡 {current!.promptHint}</div>}
+      {current!.sentenceEn && <div className="quiz-hint">🇬🇧 {current!.sentenceEn}</div>}
 
       {current!.type === 'cloze-type' ? (
         <form onSubmit={handleSubmitTyped} className="quiz-type-form">
           <input
             type="text"
             className="quiz-type-input"
-            placeholder={isVi ? 'Nhập mẫu ngữ pháp tiếng Nhật...' : 'Type the Japanese grammar...'}
+            placeholder={
+              isVi
+                ? 'Gõ Romaji tự đổi Hiragana (vd: nikakawarazu) hoặc Kanji...'
+                : 'Type Romaji (auto-converts to Hiragana) or Japanese...'
+            }
             value={typedInput}
-            onChange={(e) => setTypedInput(e.target.value)}
+            onChange={(e) => setTypedInput(romajiToHiragana(e.target.value, false))}
             disabled={submitted}
             autoFocus
           />

@@ -1,0 +1,68 @@
+name: Build & Release Windows Desktop
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.3.0)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download Bee's Ultimate Grammar Dictionary
+        run: npm run download-dict
+
+      - name: Typecheck & Run Offline Tests
+        run: |
+          npx tsc --noEmit
+          npx tsc -p tsconfig.electron.json --noEmit
+          npx vitest run tests/bunproGrammar.test.ts tests/grammarEngine.test.ts tests/ankiConnectAndGames.test.ts
+
+      - name: Package Windows 1-Click Setup & Portable (.exe)
+        run: npm run dist:win
+
+      - name: Resolve Release Tag
+        id: meta
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } elseif ("${{ inputs.tag }}" -ne "") { "${{ inputs.tag }}" } else { "v$ver" }
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "version=$ver" >> $env:GITHUB_OUTPUT
+
+      - name: Publish GitHub Release with Setup & Portable .exe
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Ttsu Grammar Reader ${{ steps.meta.outputs.tag }} (Windows Desktop)"
+          generate_release_notes: true
+          body: |
+            ### ⚡ Cài đặt nhanh 1-Click cho Windows (Recommended)
+            - Tải file **`Ttsu-Grammar-Reader-Setup-${{ steps.meta.outputs.version }}.exe`** bên dưới và bấm chạy — tự động cài đặt trong vài giây, tạo icon ngoài Desktop & Start Menu và mở app ngay (đã đóng gói sẵn 100% từ điển offline, không cần cài Node.js hay tải thêm gì!).
+            - Nếu muốn chạy không cần cài đặt, dùng file **`Ttsu-Grammar-Reader-Portable-${{ steps.meta.outputs.version }}.exe`**.
+            - *(Lưu ý: Do là app mã nguồn mở miễn phí chưa mua chứng chỉ trả phí, nếu Windows SmartScreen hiện cảnh báo lần đầu, chỉ cần bấm **More info → Run anyway**.)*
+          files: |
+            release/Ttsu-Grammar-Reader-Setup-*.exe
+            release/Ttsu-Grammar-Reader-Portable-*.exe

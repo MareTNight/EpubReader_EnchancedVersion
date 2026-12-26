@@ -12,7 +12,8 @@ import { LibraryView } from './components/LibraryView';
 import { ReaderView } from './components/ReaderView';
 import { SettingsModal } from './components/SettingsModal';
 import { SrsDeckView } from './components/SrsDeckView';
-import { MiniGamesView } from './components/MiniGamesView';
+import { MiniGamesView, type GameId, type SourceMode } from './components/MiniGamesView';
+import { JlptGrammarLibraryView } from './components/JlptGrammarLibraryView';
 import { CustomBackgroundLayer } from './components/CustomBackgroundLayer';
 import { Live2DCompanion } from './components/Live2DCompanion';
 import { AudioControlBar } from './components/AudioControlBar';
@@ -58,7 +59,9 @@ export const App: React.FC = () => {
   const [books, setBooks] = useState<BookMeta[]>([]);
   const [activeBook, setActiveBook] = useState<BookMeta | null>(null);
   const [srsOpen, setSrsOpen] = useState(false);
+  const [jlptOpen, setJlptOpen] = useState(false);
   const [gamesOpen, setGamesOpen] = useState(false);
+  const [gamesLaunch, setGamesLaunch] = useState<{ game?: GameId; source?: SourceMode }>({});
 
   const [settings, setSettings] = useState<AppSettings>(FALLBACK_SETTINGS);
   const [studyStatuses, setStudyStatuses] = useState<Record<string, StudyStatus>>({});
@@ -390,9 +393,39 @@ export const App: React.FC = () => {
         {gamesOpen ? (
           <MiniGamesView
             settings={settings}
+            initialGame={gamesLaunch.game}
+            initialSource={gamesLaunch.source}
+            studyStatuses={studyStatuses}
+            ankiAddedKeys={ankiAddedKeys}
+            ankiPendingKeys={ankiPendingKeys}
+            onSetStudyStatus={handleSetStudyStatus}
             onBack={() => {
               setGamesOpen(false);
+              setGamesLaunch({});
               refreshSrsMeta();
+            }}
+            onMineCard={handleMineCard}
+            onCompanionReact={triggerCompanion}
+          />
+        ) : jlptOpen ? (
+          <JlptGrammarLibraryView
+            settings={settings}
+            studyStatuses={studyStatuses}
+            minedKeys={minedKeys}
+            ankiAddedKeys={ankiAddedKeys}
+            ankiPendingKeys={ankiPendingKeys}
+            onBack={() => {
+              setJlptOpen(false);
+              refreshSrsMeta();
+            }}
+            onSetStudyStatus={handleSetStudyStatus}
+            onLaunchClozeDrill={(jlpt) => {
+              setJlptOpen(false);
+              setGamesLaunch({
+                game: 'cloze',
+                source: jlpt === 'other' ? 'all' : jlpt,
+              });
+              setGamesOpen(true);
             }}
             onMineCard={handleMineCard}
             onCompanionReact={triggerCompanion}
@@ -448,7 +481,11 @@ export const App: React.FC = () => {
             dueCardsCount={dueCardsCount}
             onOpenBook={setActiveBook}
             onOpenSrs={() => setSrsOpen(true)}
-            onOpenMiniGames={() => setGamesOpen(true)}
+            onOpenJlptLibrary={() => setJlptOpen(true)}
+            onOpenMiniGames={() => {
+              setGamesLaunch({});
+              setGamesOpen(true);
+            }}
             onAddEpubDialog={handleAddEpubDialog}
             onAddEpubFiles={handleAddEpubFiles}
             onImportSample={handleImportSample}

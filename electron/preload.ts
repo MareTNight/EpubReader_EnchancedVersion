@@ -91,9 +91,14 @@ const desktopApi = {
     ipcRenderer.invoke('anki:syncCards', opts),
   ankiOpenBrowser: (query: string) => ipcRenderer.invoke('anki:openBrowser', query),
 
-  // Immersion Mini-Games
+  // Immersion Mini-Games, JLPT Grammar Library & Bunpro Cloze Drill
   gamesGetPool: (opts?: Record<string, unknown>) => ipcRenderer.invoke('games:getPool', opts),
   gamesChunkSentence: (sentence: string) => ipcRenderer.invoke('games:chunkSentence', sentence),
+  listJlptGrammar: (opts?: Record<string, unknown>) => ipcRenderer.invoke('grammar:listJlpt', opts),
+  getBunproClozePool: (opts?: Record<string, unknown>) =>
+    ipcRenderer.invoke('grammar:getClozePool', opts),
+  buildSentenceFurigana: (sentence: string, targetWord?: string, targetReading?: string) =>
+    ipcRenderer.invoke('grammar:buildFurigana', sentence, targetWord, targetReading),
 
   // Cross-Device JSON Sync Backup / Restore
   exportBackupJson: () => ipcRenderer.invoke('sync:exportBackupJson'),

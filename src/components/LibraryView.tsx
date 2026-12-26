@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   BookOpen,
+  BookOpenCheck,
   BookPlus,
   Brain,
   CheckCircle2,
@@ -24,6 +25,7 @@ interface LibraryViewProps {
   onOpenBook: (book: BookMeta) => void;
   onOpenSrs: () => void;
   onOpenMiniGames: () => void;
+  onOpenJlptLibrary: () => void;
   onAddEpubDialog: () => Promise<void>;
   onAddEpubFiles: (files: FileList | File[]) => Promise<void>;
   onImportSample: () => Promise<void>;
@@ -41,6 +43,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onOpenBook,
   onOpenSrs,
   onOpenMiniGames,
+  onOpenJlptLibrary,
   onAddEpubDialog,
   onAddEpubFiles,
   onImportSample,
@@ -92,6 +95,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
 
         <div className="library-header-actions">
+          <button type="button" className="btn btn-secondary" onClick={onOpenJlptLibrary}>
+            <BookOpenCheck size={16} />
+            <span>{settings.language === 'vi' ? 'JLPT Grammar' : 'JLPT Grammar'}</span>
+          </button>
           <button type="button" className="btn btn-secondary" onClick={onOpenMiniGames}>
             <Gamepad2 size={16} />
             <span>Mini-Games</span>

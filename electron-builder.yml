@@ -26,6 +26,9 @@ extraResources:
     to: kuromoji-dict
 win:
   target:
+    - target: nsis
+      arch:
+        - x64
     - target: portable
       arch:
         - x64
@@ -33,6 +36,15 @@ win:
       arch:
         - x64
   signAndEditExecutable: false
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Ttsu Grammar Reader
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+  artifactName: "Ttsu-Grammar-Reader-Setup-${version}.exe"
 portable:
   artifactName: "Ttsu-Grammar-Reader-Portable-${version}.exe"
 asar: true

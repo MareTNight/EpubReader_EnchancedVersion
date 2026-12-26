@@ -1,15 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BookOpenCheck,
+  Check,
+  CheckCircle2,
   Flame,
   Gamepad2,
+  GraduationCap,
   Heart,
   HelpCircle,
+  Keyboard,
+  Lightbulb,
+  ListChecks,
   Music,
   Play,
   PlusCircle,
   Puzzle,
   RotateCcw,
+  Send,
   Sparkles,
   Swords,
   Timer,
@@ -19,11 +27,13 @@ import {
 } from 'lucide-react';
 import type {
   AppSettings,
+  BunproClozeQuestion,
   CompanionMood,
   GameGrammarItem,
   GameVocabItem,
   JlptLevel,
   SrsCard,
+  StudyStatus,
 } from '../types';
 import { playJapaneseAudio, stopJapaneseAudio } from '../utils/audioPlayer';
 import {
@@ -31,9 +41,16 @@ import {
   normalizeReadingAnswer,
   romajiToHiragana,
 } from '../utils/romajiToKana';
+import { SpeakButton } from './SpeakButton';
 
 interface MiniGamesViewProps {
   settings: AppSettings;
+  initialGame?: GameId;
+  initialSource?: SourceMode;
+  studyStatuses?: Record<string, StudyStatus>;
+  ankiAddedKeys?: Set<string>;
+  ankiPendingKeys?: Set<string>;
+  onSetStudyStatus?: (grammarKey: string, status: StudyStatus) => void;
   onBack: () => void;
   onMineCard: (input: {
     kind: 'vocab' | 'grammar';
@@ -44,19 +61,21 @@ interface MiniGamesViewProps {
     pitch?: number[];
     meaning: string;
     sentenceJp?: string;
+    extraExamples?: Array<{ jp: string; en: string }>;
+    bookTitle?: string;
     target?: 'local' | 'anki' | 'both';
   }) => void;
   onCompanionReact: (mood: CompanionMood, message?: string) => void;
 }
 
-type GameId = 'hub' | 'blitz' | 'pitch' | 'scramble' | 'sniper';
-type SourceMode = 'deck' | 'all' | 'N5' | 'N4' | 'N3' | 'N2' | 'N1';
+export type GameId = 'hub' | 'cloze' | 'blitz' | 'pitch' | 'scramble' | 'sniper';
+export type SourceMode = 'deck' | 'all' | 'N5' | 'N4' | 'N3' | 'N2' | 'N1';
 type PitchCategory = 'heiban' | 'atamadaka' | 'nakadaka' | 'odaka';
 
 interface ArcadeProfile {
   xp: number;
   bestCombo: number;
-  highScores: Record<'blitz' | 'pitch' | 'scramble' | 'sniper', number>;
+  highScores: Record<'cloze' | 'blitz' | 'pitch' | 'scramble' | 'sniper', number>;
 }
 
 const PROFILE_STORAGE_KEY = 'ttsu_arcade_profile_v1';
@@ -70,6 +89,7 @@ function loadProfile(): ArcadeProfile {
         xp: Number(p.xp) || 0,
         bestCombo: Number(p.bestCombo) || 0,
         highScores: {
+          cloze: Number(p.highScores?.cloze) || 0,
           blitz: Number(p.highScores?.blitz) || 0,
           pitch: Number(p.highScores?.pitch) || 0,
           scramble: Number(p.highScores?.scramble) || 0,
@@ -83,7 +103,7 @@ function loadProfile(): ArcadeProfile {
   return {
     xp: 0,
     bestCombo: 0,
-    highScores: { blitz: 0, pitch: 0, scramble: 0, sniper: 0 },
+    highScores: { cloze: 0, blitz: 0, pitch: 0, scramble: 0, sniper: 0 },
   };
 }
 
@@ -152,6 +172,12 @@ interface SniperQuestion {
 
 export const MiniGamesView: React.FC<MiniGamesViewProps> = ({
   settings,
+  initialGame,
+  initialSource,
+  studyStatuses,
+  ankiAddedKeys,
+  ankiPendingKeys,
+  onSetStudyStatus,
   onBack,
   onMineCard,
   onCompanionReact,
@@ -159,8 +185,8 @@ export const MiniGamesView: React.FC<MiniGamesViewProps> = ({
   const isVi = settings.language === 'vi';
   const ankiEnabled = Boolean(settings.ankiConnect?.enabled);
 
-  const [game, setGame] = useState<GameId>('hub');
-  const [source, setSource] = useState<SourceMode>('all');
+  const [game, setGame] = useState<GameId>(initialGame || 'hub');
+  const [source, setSource] = useState<SourceMode>(initialSource || 'all');
   const [profile, setProfile] = useState<ArcadeProfile>(() => loadProfile());
   const [loadingPool, setLoadingPool] = useState(false);
 
@@ -170,7 +196,12 @@ export const MiniGamesView: React.FC<MiniGamesViewProps> = ({
 
   // Shared XP/High-score updater
   const recordPoints = useCallback(
-    (gameKey: 'blitz' | 'pitch' | 'scramble' | 'sniper', score: number, combo: number, xpGain: number) => {
+    (
+      gameKey: 'cloze' | 'blitz' | 'pitch' | 'scramble' | 'sniper',
+      score: number,
+      combo: number,
+      xpGain: number
+    ) => {
       setProfile((prev) => {
         const next: ArcadeProfile = {
           xp: prev.xp + xpGain,
@@ -243,6 +274,229 @@ export const MiniGamesView: React.FC<MiniGamesViewProps> = ({
 
   const level = Math.floor(profile.xp / 250) + 1;
   const xpInLevel = profile.xp % 250;
+
+  // =========================================================================
+  // GAME 0 (FEATURED): 🎓 BUNPRO CLOZE DRILL (Fill-in-the-Blank Grammar)
+  // =========================================================================
+  const [clozeQueue, setClozeQueue] = useState<BunproClozeQuestion[]>([]);
+  const [clozeIdx, setClozeIdx] = useState(0);
+  const [clozeLoading, setClozeLoading] = useState(false);
+  const [clozeChoiceMode, setClozeChoiceMode] = useState(false);
+  const [clozeSkipKnown, setClozeSkipKnown] = useState(false);
+  const [clozeInput, setClozeInput] = useState('');
+  const [clozeHintLevel, setClozeHintLevel] = useState<0 | 1 | 2>(0);
+  const [clozeResult, setClozeResult] = useState<'idle' | 'correct' | 'wrong'>('idle');
+  const [clozePickedChoice, setClozePickedChoice] = useState<string | null>(null);
+  const [clozeScore, setClozeScore] = useState(0);
+  const [clozeCombo, setClozeCombo] = useState(0);
+  const [clozeCorrect, setClozeCorrect] = useState(0);
+  const [clozeMissed, setClozeMissed] = useState<BunproClozeQuestion[]>([]);
+  const [clozeViMap, setClozeViMap] = useState<Record<string, string>>({});
+  const [clozeTranslatingVi, setClozeTranslatingVi] = useState(false);
+  const clozeInputRef = useRef<HTMLInputElement | null>(null);
+
+  const startBunproCloze = useCallback(
+    async (overrideSrc?: SourceMode, overrideSkipKnown?: boolean) => {
+      stopJapaneseAudio();
+      const targetSrc = overrideSrc ?? source;
+      const shouldSkipKnown = overrideSkipKnown ?? clozeSkipKnown;
+      setClozeLoading(true);
+      setClozeIdx(0);
+      setClozeInput('');
+      setClozeHintLevel(0);
+      setClozeResult('idle');
+      setClozePickedChoice(null);
+      setClozeScore(0);
+      setClozeCombo(0);
+      setClozeCorrect(0);
+      setClozeMissed([]);
+      try {
+        const knownSet =
+          shouldSkipKnown && studyStatuses
+            ? new Set(
+                Object.entries(studyStatuses)
+                  .filter(([, st]) => st === 'known')
+                  .map(([k]) => k)
+              )
+            : null;
+        const deckGrammarKeys =
+          targetSrc === 'deck'
+            ? deckCards
+                .filter((c) => c.kind === 'grammar')
+                .map((c) => c.sourceKey.replace(/^grammar:/, ''))
+            : [];
+        const qs = await window.desktopApi.getBunproClozePool({
+          jlpt: targetSrc === 'deck' ? 'all' : targetSrc,
+          limit: shouldSkipKnown ? 32 : 12,
+          keys: deckGrammarKeys.length >= 3 ? deckGrammarKeys : undefined,
+        });
+        const filtered = knownSet ? qs.filter((q) => !knownSet.has(q.grammarKey)) : qs;
+        setClozeQueue((filtered.length > 0 ? filtered : qs).slice(0, 12));
+        setTimeout(() => clozeInputRef.current?.focus(), 80);
+      } catch (err) {
+        console.error('[BunproCloze] load failed:', err);
+        setClozeQueue([]);
+      } finally {
+        setClozeLoading(false);
+      }
+    },
+    [source, clozeSkipKnown, studyStatuses, deckCards]
+  );
+
+  // Auto-launch if opened directly into Bunpro Cloze from JLPT Grammar Library
+  const didAutoStartClozeRef = useRef(false);
+  useEffect(() => {
+    if (initialGame === 'cloze' && !didAutoStartClozeRef.current) {
+      didAutoStartClozeRef.current = true;
+      startBunproCloze(initialSource || 'all');
+    }
+  }, [initialGame, initialSource, startBunproCloze]);
+
+  const currentCloze = clozeQueue[clozeIdx] ?? null;
+  const clozeDone = !clozeLoading && clozeQueue.length > 0 && clozeIdx >= clozeQueue.length;
+
+  const clozeChoices = useMemo(() => {
+    if (!currentCloze) return [];
+    const seen = new Set<string>([currentCloze.blankAnswer]);
+    const opts: string[] = [currentCloze.blankAnswer];
+    for (const d of currentCloze.distractors) {
+      const clean = d.trim();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        opts.push(clean);
+      }
+      if (opts.length >= 4) break;
+    }
+    return shuffleArr(opts);
+  }, [currentCloze?.id]);
+
+  const clozeSplit = useMemo(() => {
+    if (!currentCloze) return { before: '', after: '' };
+    const idx = currentCloze.clozePrompt.indexOf('［　　　］');
+    if (idx >= 0) {
+      return {
+        before: currentCloze.clozePrompt.slice(0, idx),
+        after: currentCloze.clozePrompt.slice(idx + '［　　　］'.length),
+      };
+    }
+    const ansIdx = currentCloze.sentenceJp.indexOf(currentCloze.blankAnswer);
+    if (ansIdx >= 0) {
+      return {
+        before: currentCloze.sentenceJp.slice(0, ansIdx),
+        after: currentCloze.sentenceJp.slice(ansIdx + currentCloze.blankAnswer.length),
+      };
+    }
+    return { before: currentCloze.clozePrompt, after: '' };
+  }, [currentCloze]);
+
+  const evaluateClozeSubmission = useCallback(
+    (rawSubmitted: string, fromChoice = false) => {
+      if (!currentCloze || clozeResult !== 'idle') return;
+      const trimmed = rawSubmitted.trim();
+      if (!trimmed) return;
+      if (fromChoice) setClozePickedChoice(trimmed);
+
+      const normSub = normalizeReadingAnswer(trimmed);
+      const isHit = currentCloze.acceptedAnswers.some((acc) => {
+        const a = acc.trim();
+        if (!a) return false;
+        return (
+          a === trimmed ||
+          katakanaToHiragana(a) === katakanaToHiragana(trimmed) ||
+          normalizeReadingAnswer(a) === normSub
+        );
+      });
+
+      if (isHit) {
+        setClozeResult('correct');
+        const nc = clozeCombo + 1;
+        const hintPenalty = clozeHintLevel * 10;
+        const pts = Math.max(15, 45 - hintPenalty) + nc * 5;
+        const ns = clozeScore + pts;
+        setClozeCombo(nc);
+        setClozeScore(ns);
+        setClozeCorrect((c) => c + 1);
+        recordPoints('cloze', ns, nc, 18);
+        if (nc === 3 || nc === 6 || nc === 10) {
+          onCompanionReact(
+            'happy',
+            isVi
+              ? `🎓 Bunpro Combo ×${nc}! Phản xạ ngữ pháp cực chuẩn!`
+              : `🎓 Bunpro ${nc}x Combo! Crisp grammar recall!`
+          );
+        }
+      } else {
+        setClozeResult('wrong');
+        setClozeCombo(0);
+        setClozeMissed((m) =>
+          m.some((x) => x.id === currentCloze.id) ? m : [...m, currentCloze]
+        );
+      }
+    },
+    [
+      currentCloze,
+      clozeResult,
+      clozeCombo,
+      clozeHintLevel,
+      clozeScore,
+      isVi,
+      onCompanionReact,
+      recordPoints,
+    ]
+  );
+
+  const nextClozeQuestion = useCallback(() => {
+    stopJapaneseAudio();
+    setClozeIdx((i) => i + 1);
+    setClozeInput('');
+    setClozeHintLevel(0);
+    setClozeResult('idle');
+    setClozePickedChoice(null);
+    setTimeout(() => clozeInputRef.current?.focus(), 60);
+  }, []);
+
+  const translateClozeSentenceVi = useCallback(async () => {
+    if (!currentCloze || clozeTranslatingVi || clozeViMap[currentCloze.id]) return;
+    setClozeTranslatingVi(true);
+    try {
+      const res = await window.desktopApi.translateParagraph(currentCloze.sentenceJp, 'vi');
+      const viText = res.translatedVi || res.translatedText;
+      if (viText) {
+        setClozeViMap((prev) => ({ ...prev, [currentCloze.id]: viText }));
+      }
+    } catch {
+      // ignore if offline
+    } finally {
+      setClozeTranslatingVi(false);
+    }
+  }, [currentCloze, clozeTranslatingVi, clozeViMap]);
+
+  // Keyboard shortcuts for Bunpro Cloze Drill (1-4 in choice mode, Enter to advance)
+  useEffect(() => {
+    if (game !== 'cloze' || !currentCloze || clozeDone) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (clozeResult !== 'idle' && e.key === 'Enter') {
+        e.preventDefault();
+        nextClozeQuestion();
+        return;
+      }
+      if (clozeResult === 'idle' && clozeChoiceMode && e.key >= '1' && e.key <= '4') {
+        const opt = clozeChoices[Number(e.key) - 1];
+        if (opt) evaluateClozeSubmission(opt, true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [
+    game,
+    currentCloze,
+    clozeDone,
+    clozeResult,
+    clozeChoiceMode,
+    clozeChoices,
+    nextClozeQuestion,
+    evaluateClozeSubmission,
+  ]);
 
   // =========================================================================
   // GAME 1: ⚔️ KANJI READING BLITZ (Typing Romaji->Kana OR 4-Choice Rush)
@@ -649,7 +903,8 @@ export const MiniGamesView: React.FC<MiniGamesViewProps> = ({
   const enterGame = (id: GameId) => {
     stopJapaneseAudio();
     setGame(id);
-    if (id === 'blitz') startBlitz();
+    if (id === 'cloze') startBunproCloze();
+    else if (id === 'blitz') startBlitz();
     else if (id === 'pitch') startPitchDojo();
     else if (id === 'scramble') startScramble();
     else if (id === 'sniper') startSniper();
@@ -731,6 +986,34 @@ export const MiniGamesView: React.FC<MiniGamesViewProps> = ({
             </div>
 
             <div className="arcade-grid">
+              <div
+                className="arcade-card arcade-card-cloze arcade-card-featured"
+                onClick={() => enterGame('cloze')}
+              >
+                <div className="arcade-card-icon">
+                  <GraduationCap size={28} />
+                </div>
+                <div className="arcade-card-body">
+                  <div className="arcade-featured-head">
+                    <h3>Bunpro Cloze Drill (JLPT N5–N1)</h3>
+                    <span className="arcade-new-pill">BUNPRO STYLE</span>
+                  </div>
+                  <p>
+                    {isVi
+                      ? 'Điền mẫu ngữ pháp vào chỗ trống ［　　　］ trong câu ví dụ thực tế của Bunpro & DoJG! Gõ Romaji tự đổi Hiragana hoặc chọn 4 đáp án, kèm gợi ý 2 tầng (nghĩa + cấu trúc → dịch câu) và đồng bộ trực tiếp vào JLPT Library / Deck / Anki.'
+                      : 'Authentic Bunpro fill-in-the-blank grammar drills from Bunpro & DoJG real sentences! Type Romaji→Hiragana or pick 4 choices with 2-tier hints and 1-tap sync to JLPT Library, SRS Deck & Anki.'}
+                  </p>
+                  <div className="arcade-card-footer">
+                    <span className="arcade-hi">
+                      <Trophy size={13} /> Best: {profile.highScores.cloze}
+                    </span>
+                    <span className="arcade-play-pill">
+                      <Play size={13} /> {isVi ? 'Luyện Bunpro Cloze' : 'Start Cloze Drill'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
               <div className="arcade-card arcade-card-blitz" onClick={() => enterGame('blitz')}>
                 <div className="arcade-card-icon">
                   <Swords size={26} />
@@ -819,6 +1102,461 @@ export const MiniGamesView: React.FC<MiniGamesViewProps> = ({
                 </div>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* ======================== GAME 0: BUNPRO CLOZE DRILL ======================== */}
+        {game === 'cloze' && (
+          <div className="arcade-stage">
+            <div className="arcade-hud-row">
+              <span>
+                {isVi ? 'Câu' : 'Drill'}:{' '}
+                <strong>
+                  {clozeQueue.length > 0 ? Math.min(clozeIdx + 1, clozeQueue.length) : 0} /{' '}
+                  {clozeQueue.length}
+                </strong>
+              </span>
+              <div className="arcade-hud-scores">
+                <span>
+                  Score: <strong>{clozeScore}</strong>
+                </span>
+                <span className={clozeCombo >= 3 ? 'combo-fever' : ''}>
+                  Combo: <strong>{clozeCombo}x</strong>
+                </span>
+              </div>
+              <div className="arcade-hud-controls">
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setClozeChoiceMode((v) => !v)}
+                  title={isVi ? 'Chuyển chế độ nhập' : 'Switch input mode'}
+                >
+                  {clozeChoiceMode ? <Keyboard size={14} /> : <ListChecks size={14} />}
+                  <span>
+                    {clozeChoiceMode
+                      ? isVi
+                        ? 'Gõ Romaji'
+                        : 'Type IME'
+                      : isVi
+                        ? '4 Đáp án'
+                        : '4-Choice'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${clozeSkipKnown ? 'btn-primary' : 'btn-ghost'}`}
+                  onClick={() => {
+                    const next = !clozeSkipKnown;
+                    setClozeSkipKnown(next);
+                    startBunproCloze(source, next);
+                  }}
+                  title={isVi ? 'Ẩn các mẫu bạn đã đánh dấu Đã thuộc' : 'Skip grammar marked Known'}
+                >
+                  <BookOpenCheck size={14} />
+                  <span>{isVi ? 'Bỏ qua đã thuộc' : 'Skip Known'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => startBunproCloze()}
+                  title={isVi ? 'Bộ 12 câu mới' : 'New 12-question drill'}
+                >
+                  <RotateCcw size={14} />
+                </button>
+              </div>
+            </div>
+
+            {clozeLoading ? (
+              <div className="sidebar-empty">
+                {isVi
+                  ? 'Đang tạo bộ câu Bunpro Cloze từ 66.000 ví dụ thực tế...'
+                  : 'Building Bunpro Cloze drill from 66k real examples...'}
+              </div>
+            ) : clozeDone ? (
+              <div className="arcade-summary-card">
+                <GraduationCap size={42} className="accent-teal" />
+                <h2>
+                  {isVi ? 'Hoàn thành Bunpro Cloze Drill!' : 'Bunpro Cloze Drill Complete!'}
+                </h2>
+                <p className="arcade-big-score">
+                  {clozeCorrect} / {clozeQueue.length} • {clozeScore} pts
+                </p>
+                {clozeMissed.length > 0 && (
+                  <div className="arcade-missed-list">
+                    <h4>
+                      {isVi
+                        ? 'Ngữ pháp cần ôn kỹ (bấm lưu Deck / Anki ngay):'
+                        : 'Grammar to review (mine straight to Deck / Anki):'}
+                    </h4>
+                    {clozeMissed.map((m) => {
+                      const sKey = `grammar:${m.grammarKey}`;
+                      const isAnkiDone = Boolean(ankiAddedKeys?.has(sKey));
+                      const isAnkiBusy = Boolean(ankiPendingKeys?.has(sKey));
+                      return (
+                        <div key={m.id} className="arcade-missed-row">
+                          <div>
+                            <span className={`jlpt-badge jlpt-${m.jlpt.toLowerCase()}`}>
+                              {m.jlpt}
+                            </span>{' '}
+                            <strong>{m.headword}</strong> ({m.blankAnswer}) —{' '}
+                            <span className="muted-note">{m.meaning}</span>
+                            <div className="cloze-missed-sent">{m.sentenceJp}</div>
+                          </div>
+                          <div className="arcade-missed-btns">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() =>
+                                onMineCard({
+                                  kind: 'grammar',
+                                  sourceKey: sKey,
+                                  expression: m.headword,
+                                  reading: m.reading,
+                                  jlpt: m.jlpt,
+                                  meaning: m.meaning,
+                                  sentenceJp: m.sentenceJp,
+                                  extraExamples: [{ jp: m.sentenceJp, en: m.sentenceEn }],
+                                  bookTitle: `JLPT ${m.jlpt} Bunpro Cloze`,
+                                  target: 'local',
+                                })
+                              }
+                            >
+                              <PlusCircle size={13} /> Deck
+                            </button>
+                            {ankiEnabled && (
+                              <button
+                                type="button"
+                                className={`btn btn-sm ${isAnkiDone ? 'btn-secondary' : 'btn-primary'}`}
+                                disabled={isAnkiBusy}
+                                onClick={() =>
+                                  onMineCard({
+                                    kind: 'grammar',
+                                    sourceKey: sKey,
+                                    expression: m.headword,
+                                    reading: m.reading,
+                                    jlpt: m.jlpt,
+                                    meaning: m.meaning,
+                                    sentenceJp: m.sentenceJp,
+                                    extraExamples: [{ jp: m.sentenceJp, en: m.sentenceEn }],
+                                    bookTitle: `JLPT ${m.jlpt} Bunpro Cloze`,
+                                    target: 'anki',
+                                  })
+                                }
+                              >
+                                {isAnkiDone ? <Check size={13} /> : <Send size={13} />}
+                                {isAnkiDone ? 'Đã add' : 'Anki'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => startBunproCloze()}
+                >
+                  <Play size={15} /> {isVi ? 'Luyện tiếp 12 câu mới' : 'Start 12 New Cloze Drills'}
+                </button>
+              </div>
+            ) : currentCloze ? (
+              <div
+                className={`cloze-card ${
+                  clozeResult === 'correct'
+                    ? 'is-correct'
+                    : clozeResult === 'wrong'
+                      ? 'is-wrong'
+                      : ''
+                }`}
+              >
+                <div className="cloze-meta-row">
+                  <div className="cloze-meta-left">
+                    <span className={`jlpt-badge jlpt-${currentCloze.jlpt.toLowerCase()}`}>
+                      {currentCloze.jlpt}
+                    </span>
+                    <span className="cloze-source-pill">{currentCloze.source}</span>
+                  </div>
+                  <div className="cloze-meta-right">
+                    <SpeakButton
+                      text={currentCloze.sentenceJp}
+                      label={isVi ? 'Nghe câu' : 'Audio'}
+                      size={13}
+                    />
+                  </div>
+                </div>
+
+                {/* Japanese sentence with live blank slot */}
+                <div className="cloze-sentence-box" lang="ja">
+                  <span>{clozeSplit.before}</span>
+                  {clozeResult === 'idle' ? (
+                    <span className="cloze-blank-slot">
+                      {clozeInput.trim() || '　　　　'}
+                    </span>
+                  ) : (
+                    <span
+                      className={`cloze-blank-filled ${
+                        clozeResult === 'correct' ? 'hit' : 'miss'
+                      }`}
+                    >
+                      {currentCloze.blankAnswer}
+                    </span>
+                  )}
+                  <span>{clozeSplit.after}</span>
+                </div>
+
+                {/* Bunpro 2-Tier Hint Box */}
+                <div className="cloze-hints-zone">
+                  <div className="cloze-hint-tier1">
+                    <strong>{isVi ? 'Nghĩa cần điền:' : 'Target meaning:'}</strong>{' '}
+                    <span>{currentCloze.meaning}</span>
+                  </div>
+
+                  {clozeHintLevel >= 1 && currentCloze.structure && (
+                    <div className="cloze-hint-pill">
+                      <Lightbulb size={13} />
+                      <span>
+                        <strong>{isVi ? 'Cấu trúc:' : 'Structure:'}</strong>{' '}
+                        {currentCloze.structure}
+                      </span>
+                    </div>
+                  )}
+
+                  {(clozeHintLevel >= 2 || clozeResult !== 'idle') && (
+                    <div className="cloze-hint-translation">
+                      <div>🇬🇧 {currentCloze.sentenceEn}</div>
+                      {clozeViMap[currentCloze.id] ? (
+                        <div className="cloze-hint-vi">🇻🇳 {clozeViMap[currentCloze.id]}</div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="bunpro-inline-link"
+                          onClick={translateClozeSentenceVi}
+                          disabled={clozeTranslatingVi}
+                        >
+                          {clozeTranslatingVi
+                            ? isVi
+                              ? 'Đang dịch...'
+                              : 'Translating...'
+                            : isVi
+                              ? '🇻🇳 Dịch câu sang Tiếng Việt'
+                              : '🇻🇳 Translate sentence to VI'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {clozeResult === 'idle' && clozeHintLevel < 2 && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm cloze-hint-btn"
+                      onClick={() =>
+                        setClozeHintLevel((lvl) => (lvl < 2 ? ((lvl + 1) as 0 | 1 | 2) : 2))
+                      }
+                    >
+                      <HelpCircle size={13} />
+                      <span>
+                        {clozeHintLevel === 0
+                          ? isVi
+                            ? 'Gợi ý 1: Xem cấu trúc chia'
+                            : 'Hint 1: Show Structure'
+                          : isVi
+                            ? 'Gợi ý 2: Xem nghĩa câu ví dụ'
+                            : 'Hint 2: Show Sentence Translation'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Input Area: Live Romaji->Hiragana IME OR 4-Choice */}
+                {clozeResult === 'idle' ? (
+                  !clozeChoiceMode ? (
+                    <form
+                      className="cloze-input-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        evaluateClozeSubmission(clozeInput, false);
+                      }}
+                    >
+                      <input
+                        ref={clozeInputRef}
+                        type="text"
+                        className="blitz-input cloze-input"
+                        value={clozeInput}
+                        onChange={(e) => setClozeInput(romajiToHiragana(e.target.value, false))}
+                        placeholder={
+                          isVi
+                            ? 'Gõ Romaji (vd: nakerebanaranai → なければならない) hoặc tiếng Nhật rồi Enter...'
+                            : 'Type Romaji (auto-converts to Hiragana) or Japanese & press Enter...'
+                        }
+                      />
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        disabled={!clozeInput.trim()}
+                      >
+                        {isVi ? 'Kiểm tra' : 'Check'}
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="sniper-options cloze-choices-grid">
+                      {clozeChoices.map((opt, idx) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          className="arcade-choice-btn sniper-opt"
+                          onClick={() => evaluateClozeSubmission(opt, true)}
+                        >
+                          <span className="sniper-key">{idx + 1}</span>
+                          <span lang="ja">{opt}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )
+                ) : (
+                  <div className="cloze-feedback-panel">
+                    <div className={`cloze-verdict ${clozeResult}`}>
+                      {clozeResult === 'correct' ? (
+                        <>
+                          <CheckCircle2 size={18} />
+                          <span>
+                            {isVi
+                              ? `Chính xác! 「${currentCloze.headword}」`
+                              : `Correct! 「${currentCloze.headword}」`}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span>
+                            {isVi
+                              ? `Chưa đúng${clozePickedChoice ? ` (bạn chọn: ${clozePickedChoice})` : ''} — Đáp án đúng: `
+                              : `Not quite — Answer: `}
+                            <strong lang="ja">{currentCloze.blankAnswer}</strong> (
+                            {currentCloze.headword})
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    {currentCloze.nuanceHint && (
+                      <p className="cloze-nuance-note">{currentCloze.nuanceHint}</p>
+                    )}
+
+                    <div className="cloze-sync-actions">
+                      {onSetStudyStatus && (
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${
+                            studyStatuses?.[currentCloze.grammarKey] === 'known'
+                              ? 'btn-primary'
+                              : 'btn-secondary'
+                          }`}
+                          onClick={() =>
+                            onSetStudyStatus(
+                              currentCloze.grammarKey,
+                              studyStatuses?.[currentCloze.grammarKey] === 'known'
+                                ? 'learning'
+                                : 'known'
+                            )
+                          }
+                        >
+                          <Check size={14} />
+                          <span>
+                            {studyStatuses?.[currentCloze.grammarKey] === 'known'
+                              ? isVi
+                                ? 'Đã thuộc ✓'
+                                : 'Known ✓'
+                              : isVi
+                                ? 'Đánh dấu Đã thuộc'
+                                : 'Mark Known'}
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() =>
+                          onMineCard({
+                            kind: 'grammar',
+                            sourceKey: `grammar:${currentCloze.grammarKey}`,
+                            expression: currentCloze.headword,
+                            reading: currentCloze.reading,
+                            jlpt: currentCloze.jlpt,
+                            meaning: currentCloze.meaning,
+                            sentenceJp: currentCloze.sentenceJp,
+                            extraExamples: [
+                              { jp: currentCloze.sentenceJp, en: currentCloze.sentenceEn },
+                            ],
+                            bookTitle: `JLPT ${currentCloze.jlpt} Bunpro Cloze`,
+                            target: 'local',
+                          })
+                        }
+                      >
+                        <PlusCircle size={14} /> + Deck
+                      </button>
+                      {ankiEnabled && (
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${
+                            ankiAddedKeys?.has(`grammar:${currentCloze.grammarKey}`)
+                              ? 'btn-secondary'
+                              : 'btn-primary'
+                          }`}
+                          disabled={ankiPendingKeys?.has(`grammar:${currentCloze.grammarKey}`)}
+                          onClick={() =>
+                            onMineCard({
+                              kind: 'grammar',
+                              sourceKey: `grammar:${currentCloze.grammarKey}`,
+                              expression: currentCloze.headword,
+                              reading: currentCloze.reading,
+                              jlpt: currentCloze.jlpt,
+                              meaning: currentCloze.meaning,
+                              sentenceJp: currentCloze.sentenceJp,
+                              extraExamples: [
+                                { jp: currentCloze.sentenceJp, en: currentCloze.sentenceEn },
+                              ],
+                              bookTitle: `JLPT ${currentCloze.jlpt} Bunpro Cloze`,
+                              target: 'anki',
+                            })
+                          }
+                        >
+                          {ankiAddedKeys?.has(`grammar:${currentCloze.grammarKey}`) ? (
+                            <Check size={14} />
+                          ) : (
+                            <Send size={14} />
+                          )}
+                          <span>
+                            {ankiPendingKeys?.has(`grammar:${currentCloze.grammarKey}`)
+                              ? isVi
+                                ? 'Đang add...'
+                                : 'Adding...'
+                              : ankiAddedKeys?.has(`grammar:${currentCloze.grammarKey}`)
+                                ? isVi
+                                  ? 'Đã add Anki'
+                                  : 'In Anki'
+                                : '+ Anki'}
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm cloze-next-btn"
+                        onClick={nextClozeQuestion}
+                      >
+                        {isVi ? 'Câu tiếp theo (Enter) →' : 'Next (Enter) →'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="sidebar-empty">
+                {isVi
+                  ? 'Không tìm thấy câu Cloze cho bộ lọc này. Hãy đổi cấp độ JLPT ở góc trên!'
+                  : 'No Cloze drills found for this filter. Try another JLPT level above!'}
+              </div>
+            )}
           </div>
         )}
 

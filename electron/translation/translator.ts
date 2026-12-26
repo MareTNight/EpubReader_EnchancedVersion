@@ -56,14 +56,30 @@ function httpRequestJson(
         res.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
         res.on('end', () => {
           const raw = Buffer.concat(chunks).toString('utf8');
-          if (res.statusCode && res.statusCode >= 400) {
-            reject(new Error(`HTTP ${res.statusCode}: ${raw.slice(0, 240)}`));
+          if (res.statusCode && res.statusCode >= 300) {
+            if (raw.includes('google.com/sorry') || res.statusCode === 429 || res.statusCode === 302) {
+              reject(
+                new Error(
+                  'GOOGLE_RATE_LIMIT: Google Translate tạm thời giới hạn tốc độ theo IP. Hãy đợi vài phút hoặc chuyển sang DeepL/OpenAI trong Cài đặt.'
+                )
+              );
+              return;
+            }
+            reject(new Error(`HTTP ${res.statusCode}: ${raw.slice(0, 200)}`));
             return;
           }
           try {
             resolve(JSON.parse(raw));
           } catch {
-            reject(new Error(`Invalid JSON response: ${raw.slice(0, 200)}`));
+            if (raw.includes('google.com/sorry') || raw.includes('302 Moved')) {
+              reject(
+                new Error(
+                  'GOOGLE_RATE_LIMIT: Google Translate tạm thời giới hạn tốc độ theo IP. Hãy đợi vài phút hoặc chuyển sang DeepL/OpenAI trong Cài đặt.'
+                )
+              );
+              return;
+            }
+            reject(new Error(`Invalid JSON response: ${raw.slice(0, 160)}`));
           }
         });
       }
@@ -308,14 +324,120 @@ export class ParagraphTranslator {
     };
   }
 
+  private async translateBatchSingleLang(
+    items: string[],
+    lang: 'vi' | 'en',
+    config: TranslationConfig
+  ): Promise<Array<{ text: string; cached: boolean }>> {
+    const out: Array<{ text: string; cached: boolean } | null> = new Array(items.length).fill(null);
+    const missingIdxs: number[] = [];
+
+    for (let i = 0; i < items.length; i++) {
+      const clean = items[i].trim();
+      if (!clean) {
+        out[i] = { text: '', cached: true };
+        continue;
+      }
+      const key = hashKey(config.provider, lang, clean);
+      if (this.cache[key]) {
+        out[i] = { text: this.cache[key], cached: true };
+      } else {
+        missingIdxs.push(i);
+      }
+    }
+
+    if (missingIdxs.length === 0) {
+      return out.map((x) => x || { text: '', cached: true });
+    }
+
+    // Batch Google Translate calls into 1 HTTP request per ~1350 chars (reduces request count ~20x, preventing 302 rate-limit!)
+    if (config.provider === 'google' && missingIdxs.length > 1) {
+      let cursor = 0;
+      let batchFailed = false;
+      while (cursor < missingIdxs.length && !batchFailed) {
+        const group: number[] = [];
+        let charSum = 0;
+        while (cursor < missingIdxs.length) {
+          const idx = missingIdxs[cursor];
+          const singleLine = items[idx].trim().replace(/\s*\n+\s*/g, ' ');
+          if (group.length > 0 && charSum + singleLine.length + 1 > 1350) break;
+          group.push(idx);
+          charSum += singleLine.length + 1;
+          cursor++;
+        }
+
+        const joined = group.map((idx) => items[idx].trim().replace(/\s*\n+\s*/g, ' ')).join('\n');
+        try {
+          const translatedJoined = await translateGoogle(joined, lang);
+          const lines = translatedJoined.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+          if (lines.length === group.length) {
+            for (let k = 0; k < group.length; k++) {
+              const idx = group[k];
+              const clean = items[idx].trim();
+              const tr = lines[k];
+              this.cache[hashKey(config.provider, lang, clean)] = tr;
+              out[idx] = { text: tr, cached: false };
+            }
+            this.saveCache();
+          } else {
+            // Line split mismatch: fall back cleanly for this group
+            for (const idx of group) {
+              out[idx] = await this.translateSingleLang(items[idx].trim(), lang, config);
+            }
+          }
+        } catch {
+          batchFailed = true;
+          // Fall back to MyMemory / per-item error handling for remaining items
+          for (const idx of group) {
+            if (!out[idx]) {
+              out[idx] = await this.translateSingleLang(items[idx].trim(), lang, config);
+            }
+          }
+        }
+      }
+    }
+
+    // Resolve any remaining uncached items individually
+    for (const idx of missingIdxs) {
+      if (!out[idx]) {
+        out[idx] = await this.translateSingleLang(items[idx].trim(), lang, config);
+      }
+    }
+
+    return out.map((x) => x || { text: '', cached: true });
+  }
+
   async translateMany(
     paragraphs: string[],
     config: TranslationConfig
   ): Promise<TranslatedParagraphResult[]> {
-    const results: TranslatedParagraphResult[] = [];
-    for (const p of paragraphs) {
-      results.push(await this.translateParagraph(p, config));
+    const targetLang: TranslationTargetLang = config.targetLang || 'vi';
+    if (paragraphs.length === 0) return [];
+
+    if (targetLang === 'both') {
+      const [viList, enList] = await Promise.all([
+        this.translateBatchSingleLang(paragraphs, 'vi', config),
+        this.translateBatchSingleLang(paragraphs, 'en', config),
+      ]);
+      return paragraphs.map((p, i) => ({
+        sourceText: p.trim(),
+        translatedText: viList[i].text,
+        translatedVi: viList[i].text,
+        translatedEn: enList[i].text,
+        targetLang: 'both',
+        provider: config.provider,
+        cached: viList[i].cached && enList[i].cached,
+      }));
     }
-    return results;
+
+    const list = await this.translateBatchSingleLang(paragraphs, targetLang, config);
+    return paragraphs.map((p, i) => ({
+      sourceText: p.trim(),
+      translatedText: list[i].text,
+      ...(targetLang === 'vi' ? { translatedVi: list[i].text } : { translatedEn: list[i].text }),
+      targetLang,
+      provider: config.provider,
+      cached: list[i].cached,
+    }));
   }
 }

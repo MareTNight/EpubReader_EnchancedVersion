@@ -581,12 +581,23 @@ function registerIpcHandlers(): void {
     return openInAnkiBrowser(query, cfg.url, cfg.apiKey);
   });
 
-  // Immersion Mini-Games Offline Pool & Sentence Chunker
+  // Immersion Mini-Games Offline Pool, JLPT Library & Bunpro Cloze Drill
   ipcMain.handle('games:getPool', (_e, opts?: Record<string, unknown>) =>
     callWorker('sampleGamePool', opts || {})
   );
   ipcMain.handle('games:chunkSentence', (_e, sentence: string) =>
     callWorker('chunkSentence', { sentence })
+  );
+  ipcMain.handle('grammar:listJlpt', (_e, opts?: Record<string, unknown>) =>
+    callWorker('listJlptGrammar', opts || {})
+  );
+  ipcMain.handle('grammar:getClozePool', (_e, opts?: Record<string, unknown>) =>
+    callWorker('getBunproClozePool', opts || {})
+  );
+  ipcMain.handle(
+    'grammar:buildFurigana',
+    (_e, sentence: string, targetWord = '', targetReading = '') =>
+      callWorker('buildFurigana', { sentence, targetWord, targetReading })
   );
 
   // Cross-Device JSON Backup & Restore (Windows <-> Android)

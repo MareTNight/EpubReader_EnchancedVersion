@@ -24,7 +24,7 @@ import type {
   StudyStatus,
 } from '../types';
 import { useT } from '../i18n';
-import { YomitanRenderer } from './YomitanRenderer';
+import { BunproGrammarCard } from './BunproGrammarCard';
 import { GrammarQuizPanel } from './GrammarQuizPanel';
 import { SpeakButton } from './SpeakButton';
 
@@ -373,7 +373,26 @@ export const GrammarSidebar: React.FC<GrammarSidebarProps> = ({
                   </span>
                 </button>
               )}
-              <YomitanRenderer detail={detail} onNavigateQuery={(q) => onSelectGrammar(q)} />
+              <BunproGrammarCard
+                detail={detail}
+                settings={settings}
+                ankiAddedKeys={ankiAddedKeys}
+                ankiPendingKeys={ankiPendingKeys}
+                onNavigateQuery={(q) => onSelectGrammar(q)}
+                onMineExample={(ex) =>
+                  onMineGrammar(
+                    {
+                      key: ex.key,
+                      headword: ex.headword,
+                      reading: ex.reading,
+                      jlpt: ex.jlpt,
+                      meaning: ex.meaning,
+                      sentenceJp: ex.sentenceJp,
+                    },
+                    ex.target
+                  )
+                }
+              />
             </>
           ) : (
             <div className="sidebar-empty">Entry not found in dictionary.</div>

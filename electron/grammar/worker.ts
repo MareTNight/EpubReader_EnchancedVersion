@@ -41,7 +41,9 @@ interface WorkerRequest {
     | 'searchVocab'
     | 'sampleGamePool'
     | 'chunkSentence'
-    | 'buildFurigana';
+    | 'buildFurigana'
+    | 'listJlptGrammar'
+    | 'getBunproClozePool';
   payload?: Record<string, unknown>;
 }
 
@@ -205,6 +207,24 @@ parentPort.on('message', async (msg: WorkerRequest) => {
         targetReading,
         grammarEngine.getTokenizer()
       );
+      parentPort!.postMessage({ id: msg.id, ok: true, result: res });
+      return;
+    }
+
+    if (msg.type === 'listJlptGrammar') {
+      const jlpt = (msg.payload?.jlpt as 'N1' | 'N2' | 'N3' | 'N4' | 'N5' | 'other' | 'all') || 'all';
+      const query = typeof msg.payload?.query === 'string' ? msg.payload.query : undefined;
+      const bunproOnly = Boolean(msg.payload?.bunproOnly);
+      const res = grammarEngine.listJlptGrammar({ jlpt, query, bunproOnly });
+      parentPort!.postMessage({ id: msg.id, ok: true, result: res });
+      return;
+    }
+
+    if (msg.type === 'getBunproClozePool') {
+      const jlpt = (msg.payload?.jlpt as 'N1' | 'N2' | 'N3' | 'N4' | 'N5' | 'other' | 'all') || 'all';
+      const limit = Number(msg.payload?.limit || 12);
+      const keys = Array.isArray(msg.payload?.keys) ? (msg.payload?.keys as string[]) : undefined;
+      const res = await grammarEngine.getBunproClozePool({ jlpt, limit, keys });
       parentPort!.postMessage({ id: msg.id, ok: true, result: res });
       return;
     }
