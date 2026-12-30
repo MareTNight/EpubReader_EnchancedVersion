@@ -10,6 +10,7 @@ import { ParagraphTranslator, type TranslationTargetLang } from './translation/t
 import { JapaneseAudioEngine } from './audio/ttsEngine';
 import { SrsStore } from './srs/srsStore';
 import { exportAnkiApkgBuffer } from './srs/apkgExporter';
+import { VnManager, type VnSessionRecord } from './vn/vnManager';
 import {
   DEFAULT_ANKI_CONNECT_CONFIG,
   getAnkiMetadata,
@@ -50,6 +51,7 @@ let studyStore: StudyStore;
 let translator: ParagraphTranslator;
 let audioEngine: JapaneseAudioEngine;
 let srsStore: SrsStore;
+let vnManager: VnManager;
 let customUiDir: string;
 
 let grammarWorker: Worker | null = null;
@@ -747,6 +749,105 @@ function registerIpcHandlers(): void {
       }
     }
   );
+
+  // Visual Novel Texthooker Studio (Direct TextractorCLI + WebSocket Plugin + Clipboard + Screenshot)
+  ipcMain.handle('vn:detectTextractor', async (_e, preferredDir?: string) => {
+    const cfg = studyStore.getSettings();
+    return vnManager.detectTextractor(preferredDir || cfg.vnSettings?.textractorDir);
+  });
+
+  ipcMain.handle('vn:pickTextractorDir', async () => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const res = await dialog.showOpenDialog(win!, {
+      title: 'Select Textractor Folder (containing x86 / x64)',
+      properties: ['openDirectory'],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    const det = await vnManager.detectTextractor(res.filePaths[0]);
+    if (det.found) {
+      const cur = studyStore.getSettings();
+      studyStore.saveSettings({
+        vnSettings: {
+          ...(cur.vnSettings || ({} as NonNullable<typeof cur.vnSettings>)),
+          textractorDir: det.rootDir,
+        },
+      });
+    }
+    return det;
+  });
+
+  ipcMain.handle('vn:installWebsocketPlugin', async (_e, rootDir?: string) => {
+    const cfg = studyStore.getSettings();
+    const target = rootDir || cfg.vnSettings?.textractorDir || (await vnManager.detectTextractor()).rootDir;
+    return vnManager.installWebsocketPlugin(target);
+  });
+
+  ipcMain.handle('vn:launchTextractor', async (_e, req: { rootDir?: string; arch: 'x86' | 'x64' }) => {
+    const cfg = studyStore.getSettings();
+    const target = req?.rootDir || cfg.vnSettings?.textractorDir || (await vnManager.detectTextractor()).rootDir;
+    return vnManager.launchTextractorGui(target, req?.arch === 'x64' ? 'x64' : 'x86');
+  });
+
+  ipcMain.handle('vn:listWindows', () => vnManager.listRunningWindows());
+
+  ipcMain.handle(
+    'vn:attachProcess',
+    async (
+      _e,
+      req: {
+        pid: number;
+        arch: 'x86' | 'x64';
+        processName: string;
+        windowTitle: string;
+        rootDir?: string;
+      }
+    ) => {
+      const cfg = studyStore.getSettings();
+      const rootDir =
+        req.rootDir || cfg.vnSettings?.textractorDir || (await vnManager.detectTextractor()).rootDir;
+      return vnManager.attachProcess({ ...req, rootDir });
+    }
+  );
+
+  ipcMain.handle('vn:selectThread', (_e, threadKey: string) => vnManager.selectThread(threadKey));
+  ipcMain.handle('vn:injectHookCode', (_e, hookCode: string) => vnManager.injectHookCode(hookCode));
+  ipcMain.handle('vn:detachProcess', () => {
+    vnManager.detachProcess();
+    return true;
+  });
+  ipcMain.handle('vn:getStatus', () => vnManager.getStatus());
+  ipcMain.handle('vn:setClipboardWatch', (_e, enabled: boolean) =>
+    vnManager.setClipboardWatch(Boolean(enabled))
+  );
+  ipcMain.handle('vn:getSessions', () => vnManager.getSessions());
+  ipcMain.handle('vn:saveSession', (_e, session: VnSessionRecord) => vnManager.saveSession(session));
+  ipcMain.handle('vn:deleteSession', (_e, sessionId: string) => vnManager.deleteSession(sessionId));
+  ipcMain.handle(
+    'vn:exportSessionTxt',
+    async (_e, req: { gameName: string; content: string }) => {
+      const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+      const safeName = (req.gameName || 'vn-session').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 60);
+      const stamp = new Date().toISOString().slice(0, 10);
+      const res = await dialog.showSaveDialog(win!, {
+        title: 'Export Visual Novel Log (.txt)',
+        defaultPath: `${safeName}-${stamp}.txt`,
+        filters: [{ name: 'Text Log', extensions: ['txt'] }],
+      });
+      if (res.canceled || !res.filePath) return null;
+      fs.writeFileSync(res.filePath, req.content || '', 'utf8');
+      return res.filePath;
+    }
+  );
+  ipcMain.handle('vn:captureGameScreenshot', (_e, preferredTitle?: string) =>
+    vnManager.captureGameScreenshot(preferredTitle)
+  );
+  ipcMain.handle('window:setAlwaysOnTop', (_e, enabled: boolean) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setAlwaysOnTop(Boolean(enabled), 'floating');
+      return mainWindow.isAlwaysOnTop();
+    }
+    return false;
+  });
 }
 
 app.whenReady().then(() => {
@@ -775,6 +876,23 @@ app.whenReady().then(() => {
   translator = new ParagraphTranslator(userData);
   audioEngine = new JapaneseAudioEngine(userData);
   srsStore = new SrsStore(userData);
+  vnManager = new VnManager(userData, getBundledResourcePath('vn'), {
+    onLine: (ev) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('vn:line', ev);
+      }
+    },
+    onThreads: (threads, selectedThreadKey) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('vn:threads', { threads, selectedThreadKey });
+      }
+    },
+    onStatus: (status) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('vn:status', status);
+      }
+    },
+  });
 
   registerIpcHandlers();
   startGrammarWorker();
@@ -785,7 +903,16 @@ app.whenReady().then(() => {
   });
 });
 
+app.on('before-quit', () => {
+  if (vnManager) {
+    vnManager.dispose();
+  }
+});
+
 app.on('window-all-closed', () => {
+  if (vnManager) {
+    vnManager.dispose();
+  }
   if (grammarWorker) {
     grammarWorker.terminate().catch(() => {});
   }

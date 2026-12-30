@@ -16,6 +16,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { SrsDeckView } from './components/SrsDeckView';
 import { MiniGamesView, type GameId, type SourceMode } from './components/MiniGamesView';
 import { JlptGrammarLibraryView } from './components/JlptGrammarLibraryView';
+import { VnTexthookerView } from './components/VnTexthookerView';
 import { CustomBackgroundLayer } from './components/CustomBackgroundLayer';
 import { Live2DCompanion } from './components/Live2DCompanion';
 import { AudioControlBar } from './components/AudioControlBar';
@@ -63,6 +64,7 @@ export const App: React.FC = () => {
   const [srsOpen, setSrsOpen] = useState(false);
   const [jlptOpen, setJlptOpen] = useState(false);
   const [gamesOpen, setGamesOpen] = useState(false);
+  const [vnOpen, setVnOpen] = useState(false);
   const [gamesLaunch, setGamesLaunch] = useState<{ game?: GameId; source?: SourceMode }>({});
 
   const [settings, setSettings] = useState<AppSettings>(FALLBACK_SETTINGS);
@@ -292,6 +294,7 @@ export const App: React.FC = () => {
     sentenceJp?: string;
     extraExamples?: Array<{ jp: string; en: string }>;
     bookTitle?: string;
+    screenshotBase64?: string;
     target?: 'local' | 'anki' | 'both';
   }) => {
     const isVi = settings.language === 'vi';
@@ -358,6 +361,7 @@ export const App: React.FC = () => {
           sentenceEn,
           extraExamples: input.extraExamples,
           bookTitle: input.bookTitle,
+          screenshotBase64: input.screenshotBase64,
         });
 
         const deckLabel = settings.ankiConnect?.deckName || 'Anki';
@@ -561,7 +565,27 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {gamesOpen ? (
+        {vnOpen ? (
+          <VnTexthookerView
+            settings={settings}
+            studyStatuses={studyStatuses}
+            vocabStatuses={vocabStatuses}
+            dictReady={Boolean(dictInfo?.loaded)}
+            vocabReady={Boolean(vocabDictInfo?.loaded)}
+            minedKeys={minedKeys}
+            ankiAddedKeys={ankiAddedKeys}
+            ankiPendingKeys={ankiPendingKeys}
+            onBack={() => {
+              setVnOpen(false);
+              refreshSrsMeta();
+            }}
+            onUpdateSettings={handleUpdateSettings}
+            onSetStudyStatus={handleSetStudyStatus}
+            onSetVocabStatus={handleSetVocabStatus}
+            onMineCard={handleMineCard}
+            onCompanionReact={triggerCompanion}
+          />
+        ) : gamesOpen ? (
           <MiniGamesView
             settings={settings}
             initialGame={gamesLaunch.game}
@@ -651,6 +675,7 @@ export const App: React.FC = () => {
             dictInfo={dictInfo}
             dueCardsCount={dueCardsCount}
             onOpenBook={setActiveBook}
+            onOpenVnTexthooker={() => setVnOpen(true)}
             onOpenSrs={() => setSrsOpen(true)}
             onOpenJlptLibrary={() => setJlptOpen(true)}
             onOpenMiniGames={() => {

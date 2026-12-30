@@ -2,9 +2,9 @@
 
 # 文 Ttsu Grammar Reader
 
-### Offline-First Japanese EPUB Reader & Immersion Learning Suite for Windows
+### Offline-First Japanese EPUB Reader, Visual Novel Texthooker & Immersion Suite for Windows
 
-*Inspired by [ッツ Ebook Reader](https://reader.ttsu.app/) & [Bunpro](https://bunpro.jp/) — built with Electron, React & TypeScript*
+*Inspired by [ッツ Ebook Reader](https://reader.ttsu.app/), [Bunpro](https://bunpro.jp/) & [TheMoeWay VN Guide (`learnjapanese.moe`)](https://learnjapanese.moe/vn/) — built with Electron, React & TypeScript*
 
 [![GitHub Release](https://img.shields.io/github/v/release/MareTNight/EpubReader_EnchancedVersion?style=for-the-badge&color=14b8a6&label=Download%20Windows)](https://github.com/MareTNight/EpubReader_EnchancedVersion/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0ea5e9?style=for-the-badge&logo=windows)](https://github.com/MareTNight/EpubReader_EnchancedVersion/releases/latest)
@@ -99,7 +99,23 @@ Plus 4 additional offline arcade modes:
 
 ---
 
-### 5. More Immersion Features
+### 5. 🎮 Visual Novel Texthooker Studio (`learnjapanese.moe` Workflow — Zero Browser!)
+
+<img src="docs/screenshots/07-vn-texthooker-studio.png" alt="Visual Novel Texthooker Studio — Direct TextractorCLI + WebSocket 6677 + Live Furigana + 1-Click Lookup & Bunpro Grammar" width="100%" />
+
+Play Japanese Visual Novels directly alongside **Ttsu Grammar Reader** — no Chrome browser, no Manifest V3 clipboard extensions, and no external texthooker web page needed:
+- **3 Seamless Connection Modes**:
+  1. **🔌 Built-in WebSocket Receiver (`ws://127.0.0.1:6677` & `9001`)**: Native compatibility with **`textractor_websocket`** *(both `x86` & `x64` DLLs bundled with a **1-click installer** into your Textractor folder!)*, **LunaTranslator**, **Agent**, **TextractorSender**, and **OCR** tools.
+  2. **🎯 Direct In-App Game Hooker (`TextractorCLI.exe`)**: Pick any running Visual Novel window directly inside the app (auto-detects `x86` vs `x64`), attach cleanly in the background, select the auto-ranked Japanese dialogue thread, and inject custom Hook Codes (`HS...`) without opening an external Textractor GUI.
+  3. **📋 Native Electron Clipboard Watcher**: OS-level fallback with automatic Japanese filtering & duplicate suppression.
+- **Full Ttsu Learning Power on Every Live VN Line**:
+  - **1-Click** (or `Shift + Click` / `Shift + Hover`) instant lookup in your pinned popup (**219k JMdict**, Pitch Accent, Tatoeba & **KanjiVG Stroke Order + Hán Việt Studio**).
+  - Live **Kuromoji Ruby Furigana**, **Bunpro JLPT Grammar & Vocab analysis** on the active line, optional **Auto-Translate (VI/EN)**, and **1-click `+ Deck` / `+ Anki`** *(with optional automatic VN window screenshot capture replacing ShareX!)*.
+- **Reading Stats, Cleaners & Single-Monitor Overlay**: Live character/line counter, reading speed (`chars/hr`), **AFK auto-pause timer**, repeated-char/phrase & custom **Regex cleaners**, per-game session history (`.txt` export), **📌 Always-on-Top**, and **🪟 Mini-Overlay** mode.
+
+---
+
+### 6. More Immersion Features
 - **Vietnamese, English & Bilingual Translation**: Translate highlighted passages or the entire visible page into `VI`, `EN`, or `VI + EN` via batched requests (avoiding rate limits) with offline disk caching (built-in free Google Translate + optional DeepL / OpenAI / Ollama).
 - **Japanese Neural Audio + Instant Stop (`⏹`)**: Anime-tuned female neural voice (`ja-JP-NanamiNeural`), native JapanesePod101 word studio audio, local **VOICEVOX**, Google JA TTS, offline Windows SAPI5, and floating Mini Audio Control Bar.
 - **Custom Backgrounds & Live2D Cubism 3/4 Companion**: Custom Image/GIF/Video wallpapers, ambient effects (Sakura, Rain, Starry Night), and interactive **Hibiki Live2D** with zero-delay 60fps Web Audio RMS lip-sync and custom `.zip` Live2D import.

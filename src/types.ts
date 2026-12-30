@@ -73,6 +73,109 @@ export interface AppSettings {
   l2dScale: number;
   activeDeckId: string;
   ankiConnect?: AnkiConnectSettings;
+  vnSettings?: VnTexthookerSettings;
+}
+
+export interface VnRegexRule {
+  id: string;
+  label?: string;
+  pattern: string;
+  replacement: string;
+  flags?: string;
+  enabled: boolean;
+}
+
+export interface VnTexthookerSettings {
+  wsPrimaryUrl: string;
+  wsSecondaryUrl: string;
+  wsSecondaryEnabled: boolean;
+  textractorDir: string;
+  clickLookupMode: 'click' | 'shift-click' | 'shift-hover';
+  showFurigana: boolean;
+  autoTranslateNewLine: boolean;
+  captureScreenshotOnAnki: boolean;
+  removeRepeatedChars: boolean;
+  removeRepeatedPhrases: boolean;
+  deduplicateConsecutive: boolean;
+  requireJapanese: boolean;
+  stripWhitespace: boolean;
+  afkTimeoutSec: number;
+  fontSize: number;
+  regexRules: VnRegexRule[];
+}
+
+export interface TextractorDetectResult {
+  found: boolean;
+  rootDir: string;
+  hasX86Cli: boolean;
+  hasX64Cli: boolean;
+  hasX86Gui: boolean;
+  hasX64Gui: boolean;
+  hasX86WsPlugin: boolean;
+  hasX64WsPlugin: boolean;
+  wsInSavedExtensionsX86: boolean;
+  wsInSavedExtensionsX64: boolean;
+}
+
+export interface RunningWindowInfo {
+  pid: number;
+  processName: string;
+  windowTitle: string;
+  exePath: string;
+  arch: 'x86' | 'x64';
+}
+
+export interface VnHookThread {
+  handle: string;
+  threadKey: string;
+  name: string;
+  hookCode: string;
+  latestText: string;
+  lineCount: number;
+  score: number;
+  isSystem: boolean;
+  updatedAt: number;
+}
+
+export interface VnAttachedStatus {
+  attached: boolean;
+  pid?: number;
+  arch?: 'x86' | 'x64';
+  processName?: string;
+  windowTitle?: string;
+  selectedThreadKey?: string | null;
+  clipboardWatching: boolean;
+  error?: string;
+}
+
+export interface VnLinePushEvent {
+  text: string;
+  source: 'cli' | 'clipboard';
+  threadKey?: string;
+  threadName?: string;
+  gameName?: string;
+  timestamp: number;
+}
+
+export interface VnStoredLine {
+  id: string;
+  text: string;
+  timestamp: number;
+  source: 'ws' | 'cli' | 'clipboard' | 'manual';
+  translationVi?: string;
+  translationEn?: string;
+}
+
+export interface VnSessionRecord {
+  id: string;
+  gameName: string;
+  exeName?: string;
+  createdAt: number;
+  updatedAt: number;
+  totalChars: number;
+  totalLines: number;
+  elapsedSeconds: number;
+  lines: VnStoredLine[];
 }
 
 export interface AnkiConnectSettings {
@@ -645,6 +748,7 @@ export interface DesktopApi {
     extraExamples?: Array<{ jp: string; en: string }>;
     bookTitle?: string;
     notes?: string;
+    screenshotBase64?: string;
     tags?: string[];
   }) => Promise<AnkiPushResult>;
   ankiSyncCards: (opts: { deckId?: string; cardIds?: string[] }) => Promise<AnkiBatchPushResult>;
@@ -702,6 +806,44 @@ export interface DesktopApi {
     mode?: 'setup' | 'portable';
   }) => Promise<{ ok: boolean; launched: boolean; filePath: string }>;
   onUpdateProgress: (cb: (progress: UpdateDownloadProgress) => void) => () => void;
+
+  // Visual Novel Texthooker Studio
+  vnDetectTextractor: (preferredDir?: string) => Promise<TextractorDetectResult>;
+  vnPickTextractorDir: () => Promise<TextractorDetectResult | null>;
+  vnInstallWebsocketPlugin: (rootDir?: string) => Promise<{
+    ok: boolean;
+    installed: string[];
+    detect: TextractorDetectResult;
+    error?: string;
+  }>;
+  vnLaunchTextractor: (req: {
+    rootDir?: string;
+    arch: 'x86' | 'x64';
+  }) => Promise<{ ok: boolean; error?: string }>;
+  vnListWindows: () => Promise<RunningWindowInfo[]>;
+  vnAttachProcess: (req: {
+    pid: number;
+    arch: 'x86' | 'x64';
+    processName: string;
+    windowTitle: string;
+    rootDir?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  vnSelectThread: (threadKey: string) => Promise<boolean>;
+  vnInjectHookCode: (hookCode: string) => Promise<{ ok: boolean; error?: string }>;
+  vnDetachProcess: () => Promise<boolean>;
+  vnGetStatus: () => Promise<VnAttachedStatus>;
+  vnSetClipboardWatch: (enabled: boolean) => Promise<boolean>;
+  vnGetSessions: () => Promise<VnSessionRecord[]>;
+  vnSaveSession: (session: VnSessionRecord) => Promise<VnSessionRecord>;
+  vnDeleteSession: (sessionId: string) => Promise<boolean>;
+  vnExportSessionTxt: (req: { gameName: string; content: string }) => Promise<string | null>;
+  vnCaptureGameScreenshot: (preferredTitle?: string) => Promise<string | null>;
+  setAlwaysOnTop: (enabled: boolean) => Promise<boolean>;
+  onVnLine: (cb: (ev: VnLinePushEvent) => void) => () => void;
+  onVnThreads: (
+    cb: (payload: { threads: VnHookThread[]; selectedThreadKey: string | null }) => void
+  ) => () => void;
+  onVnStatus: (cb: (status: VnAttachedStatus) => void) => () => void;
 }
 
 export interface UpdateAssetInfo {

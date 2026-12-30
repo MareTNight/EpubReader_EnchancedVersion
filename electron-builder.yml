@@ -23,6 +23,10 @@ extraResources:
     to: samples
     filter:
       - "**/*.epub"
+  - from: resources/vn
+    to: vn
+    filter:
+      - "**/*.dll"
   - from: node_modules/kuromoji/dict
     to: kuromoji-dict
 win:

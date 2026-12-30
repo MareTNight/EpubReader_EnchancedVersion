@@ -123,6 +123,57 @@ const desktopApi = {
       ipcRenderer.removeListener('updater:progress', listener);
     };
   },
+
+  // Visual Novel Texthooker Studio (Direct TextractorCLI + WebSocket Plugin + Clipboard + Overlay)
+  vnDetectTextractor: (preferredDir?: string) =>
+    ipcRenderer.invoke('vn:detectTextractor', preferredDir),
+  vnPickTextractorDir: () => ipcRenderer.invoke('vn:pickTextractorDir'),
+  vnInstallWebsocketPlugin: (rootDir?: string) =>
+    ipcRenderer.invoke('vn:installWebsocketPlugin', rootDir),
+  vnLaunchTextractor: (req: { rootDir?: string; arch: 'x86' | 'x64' }) =>
+    ipcRenderer.invoke('vn:launchTextractor', req),
+  vnListWindows: () => ipcRenderer.invoke('vn:listWindows'),
+  vnAttachProcess: (req: {
+    pid: number;
+    arch: 'x86' | 'x64';
+    processName: string;
+    windowTitle: string;
+    rootDir?: string;
+  }) => ipcRenderer.invoke('vn:attachProcess', req),
+  vnSelectThread: (threadKey: string) => ipcRenderer.invoke('vn:selectThread', threadKey),
+  vnInjectHookCode: (hookCode: string) => ipcRenderer.invoke('vn:injectHookCode', hookCode),
+  vnDetachProcess: () => ipcRenderer.invoke('vn:detachProcess'),
+  vnGetStatus: () => ipcRenderer.invoke('vn:getStatus'),
+  vnSetClipboardWatch: (enabled: boolean) => ipcRenderer.invoke('vn:setClipboardWatch', enabled),
+  vnGetSessions: () => ipcRenderer.invoke('vn:getSessions'),
+  vnSaveSession: (session: Record<string, unknown>) => ipcRenderer.invoke('vn:saveSession', session),
+  vnDeleteSession: (sessionId: string) => ipcRenderer.invoke('vn:deleteSession', sessionId),
+  vnExportSessionTxt: (req: { gameName: string; content: string }) =>
+    ipcRenderer.invoke('vn:exportSessionTxt', req),
+  vnCaptureGameScreenshot: (preferredTitle?: string) =>
+    ipcRenderer.invoke('vn:captureGameScreenshot', preferredTitle),
+  setAlwaysOnTop: (enabled: boolean) => ipcRenderer.invoke('window:setAlwaysOnTop', enabled),
+  onVnLine: (cb: (ev: Record<string, unknown>) => void) => {
+    const listener = (_event: unknown, data: Record<string, unknown>) => cb(data);
+    ipcRenderer.on('vn:line', listener);
+    return () => {
+      ipcRenderer.removeListener('vn:line', listener);
+    };
+  },
+  onVnThreads: (cb: (payload: Record<string, unknown>) => void) => {
+    const listener = (_event: unknown, data: Record<string, unknown>) => cb(data);
+    ipcRenderer.on('vn:threads', listener);
+    return () => {
+      ipcRenderer.removeListener('vn:threads', listener);
+    };
+  },
+  onVnStatus: (cb: (status: Record<string, unknown>) => void) => {
+    const listener = (_event: unknown, data: Record<string, unknown>) => cb(data);
+    ipcRenderer.on('vn:status', listener);
+    return () => {
+      ipcRenderer.removeListener('vn:status', listener);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld('desktopApi', desktopApi);

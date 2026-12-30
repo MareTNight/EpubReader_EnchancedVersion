@@ -57,6 +57,7 @@ export interface AnkiCardPayload {
   extraExamples?: Array<{ jp: string; en: string }>;
   bookTitle?: string;
   notes?: string;
+  screenshotBase64?: string;
   tags?: string[];
 }
 
@@ -324,6 +325,8 @@ export function guessAnkiFieldMap(fields: string[]): Record<string, string> {
       map[field] = '{jlpt}';
     } else if (f.includes('book') || f.includes('source') || f === 'miscinfo') {
       map[field] = '{book}';
+    } else if (f === 'picture' || f === 'image' || f.includes('screenshot') || f === 'snapshot') {
+      map[field] = '{screenshot}';
     } else if (f.includes('note') || f.includes('hint')) {
       map[field] = '{notes}';
     } else {
@@ -341,7 +344,8 @@ export function formatCardFieldValue(
   template: string,
   card: AnkiCardPayload,
   wordAudioTag = '',
-  sentenceAudioTag = ''
+  sentenceAudioTag = '',
+  screenshotHtml = ''
 ): string {
   if (!template) return '';
   const expr = card.expression || '';
@@ -406,6 +410,7 @@ export function formatCardFieldValue(
     <span>【${safeExpr}】</span>
   </div>
   <div style="font-size:24px;color:#f3f4f6;line-height:1.5;margin-bottom:18px;">${escapeHtml(card.meaning || '')}</div>
+  ${screenshotHtml ? `<div style="margin:10px 0 14px;">${screenshotHtml}</div>` : ''}
   <hr style="border:none;border-top:1px solid #525252;margin:14px 0 10px;">
   <div style="text-align:center;font-size:16px;color:#7a3d40;">
     <a href="https://jisho.org/search/${encodedExpr}" style="color:#7a3d40;text-decoration:none;">Jisho</a> ·
@@ -437,7 +442,8 @@ export function formatCardFieldValue(
     '{kind}': card.kind,
     '{extra_examples}': extraExamples,
     '{book}': escapeHtml(card.bookTitle || ''),
-    '{notes}': escapeHtml(card.notes || ''),
+    '{screenshot}': screenshotHtml,
+    '{notes}': [escapeHtml(card.notes || ''), screenshotHtml].filter(Boolean).join('<br>'),
     '{basic_front}': basicFront,
     '{basic_back}': basicBack,
   };
@@ -802,9 +808,46 @@ export async function pushCardToAnki(
       sentenceAudioFile = sRes.filename;
     }
 
+    let screenshotHtml = '';
+    if (card.screenshotBase64) {
+      try {
+        const cleanB64 = card.screenshotBase64.replace(/^data:image\/[^;]+;base64,/, '');
+        const sHash = crypto
+          .createHash('sha1')
+          .update(`${card.expression}:${Date.now()}:${cleanB64.slice(0, 64)}`)
+          .digest('hex')
+          .slice(0, 14);
+        const imgName = `ttsu_vn_${sHash}.jpg`;
+        await invokeAnkiConnect(
+          config.url,
+          'storeMediaFile',
+          { filename: imgName, data: cleanB64 },
+          config.apiKey,
+          8000
+        );
+        screenshotHtml = `<img src="${imgName}" style="max-width:100%;max-height:240px;border-radius:8px;" />`;
+      } catch {
+        // non-fatal if screenshot upload fails
+      }
+    }
+
+    const hasDedicatedScreenshotField = Object.values(fieldMap).some((v) =>
+      v.includes('{screenshot}')
+    );
+
     const fields: Record<string, string> = {};
     for (const [ankiField, tmpl] of Object.entries(fieldMap)) {
-      fields[ankiField] = formatCardFieldValue(tmpl, card, wordAudioTag, sentenceAudioTag);
+      const effectiveShot =
+        hasDedicatedScreenshotField && tmpl.includes('{notes}') && !tmpl.includes('{screenshot}')
+          ? ''
+          : screenshotHtml;
+      fields[ankiField] = formatCardFieldValue(
+        tmpl,
+        card,
+        wordAudioTag,
+        sentenceAudioTag,
+        effectiveShot
+      );
     }
 
     const tags = Array.from(

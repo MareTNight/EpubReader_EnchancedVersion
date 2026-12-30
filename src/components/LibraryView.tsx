@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Gamepad2,
   Languages,
+  MonitorPlay,
   Settings,
   Sparkles,
   Star,
@@ -23,6 +24,7 @@ interface LibraryViewProps {
   dictInfo: DictionaryInfo | null;
   dueCardsCount: number;
   onOpenBook: (book: BookMeta) => void;
+  onOpenVnTexthooker: () => void;
   onOpenSrs: () => void;
   onOpenMiniGames: () => void;
   onOpenJlptLibrary: () => void;
@@ -41,6 +43,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   dictInfo,
   dueCardsCount,
   onOpenBook,
+  onOpenVnTexthooker,
   onOpenSrs,
   onOpenMiniGames,
   onOpenJlptLibrary,
@@ -95,6 +98,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
 
         <div className="library-header-actions">
+          <button
+            type="button"
+            className="btn btn-secondary vn-launch-btn"
+            onClick={onOpenVnTexthooker}
+            title={
+              settings.language === 'vi'
+                ? 'Kết nối trực tiếp Visual Novel (Textractor / WebSocket 6677 / Clipboard)'
+                : 'Live Visual Novel Texthooker (Textractor / WebSocket 6677 / Clipboard)'
+            }
+          >
+            <MonitorPlay size={16} />
+            <span>VN Texthooker</span>
+          </button>
           <button type="button" className="btn btn-secondary" onClick={onOpenJlptLibrary}>
             <BookOpenCheck size={16} />
             <span>{settings.language === 'vi' ? 'JLPT Grammar' : 'JLPT Grammar'}</span>

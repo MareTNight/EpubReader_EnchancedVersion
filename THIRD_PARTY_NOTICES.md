@@ -27,3 +27,8 @@ This project is built on top of and inspired by several remarkable open-source p
 ## Kanji Stroke Order, Radicals & Sino-Vietnamese Readings
 - **KanjiVG** (`r20220427`): Copyright © Ulrich Apel — licensed under **Creative Commons Attribution-ShareAlike 3.0 Unported (CC BY-SA 3.0)** (https://kanjivg.tagaini.net/).
 - **Unicode Unihan Database (`kVietnamese` & Variants)**: Copyright © Unicode, Inc. — licensed under the **Unicode License v3** (https://www.unicode.org/license.txt).
+
+## Visual Novel Texthooker & WebSocket Ecosystem
+- **`textractor_websocket`** (`resources/vn/textractor_websocket_x86.dll` & `textractor_websocket_x64.dll`): Open-source Textractor WebSocket server extension (`kuroahna/textractor_websocket` / `sadolit/textractor-websocket`, MIT / Apache-2.0).
+- **Workflow & UX Inspiration**: [TheMoeWay Visual Novel Guide (`learnjapanese.moe/vn/`)](https://learnjapanese.moe/vn/) and [`Renji-XD/texthooker-ui`](https://github.com/Renji-XD/texthooker-ui).
+- **Textractor**: Separate third-party tool by Artikash (`Artikash/Textractor`, GPLv3) — not bundled in this repository; users install it separately and Ttsu Grammar Reader connects via WebSocket or local `TextractorCLI.exe`.

@@ -2,6 +2,45 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { VoicePreset } from '../audio/ttsEngine';
 import { DEFAULT_ANKI_CONNECT_CONFIG, type AnkiConnectConfig } from '../srs/ankiConnect';
+import type { VnRegexRule } from '../vn/textCleaner';
+
+export interface VnTexthookerSettings {
+  wsPrimaryUrl: string;
+  wsSecondaryUrl: string;
+  wsSecondaryEnabled: boolean;
+  textractorDir: string;
+  clickLookupMode: 'click' | 'shift-click' | 'shift-hover';
+  showFurigana: boolean;
+  autoTranslateNewLine: boolean;
+  captureScreenshotOnAnki: boolean;
+  removeRepeatedChars: boolean;
+  removeRepeatedPhrases: boolean;
+  deduplicateConsecutive: boolean;
+  requireJapanese: boolean;
+  stripWhitespace: boolean;
+  afkTimeoutSec: number;
+  fontSize: number;
+  regexRules: VnRegexRule[];
+}
+
+export const DEFAULT_VN_SETTINGS: VnTexthookerSettings = {
+  wsPrimaryUrl: 'ws://127.0.0.1:6677',
+  wsSecondaryUrl: 'ws://127.0.0.1:9001',
+  wsSecondaryEnabled: false,
+  textractorDir: '',
+  clickLookupMode: 'click',
+  showFurigana: true,
+  autoTranslateNewLine: false,
+  captureScreenshotOnAnki: false,
+  removeRepeatedChars: false,
+  removeRepeatedPhrases: true,
+  deduplicateConsecutive: true,
+  requireJapanese: false,
+  stripWhitespace: false,
+  afkTimeoutSec: 60,
+  fontSize: 22,
+  regexRules: [],
+};
 
 export type StudyStatus = 'none' | 'learning' | 'saved' | 'known';
 export type TranslationProvider = 'google' | 'deepl' | 'openai';
@@ -52,6 +91,8 @@ export interface AppSettings {
   // SRS Active Deck & External AnkiConnect
   activeDeckId: string;
   ankiConnect?: AnkiConnectConfig;
+  // Visual Novel Texthooker Studio
+  vnSettings?: VnTexthookerSettings;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -92,6 +133,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   l2dScale: 1.0,
   activeDeckId: 'default-immersion',
   ankiConnect: { ...DEFAULT_ANKI_CONNECT_CONFIG },
+  vnSettings: { ...DEFAULT_VN_SETTINGS },
 };
 
 export class StudyStore {
@@ -122,6 +164,10 @@ export class StudyStore {
         ankiConnect: {
           ...DEFAULT_ANKI_CONNECT_CONFIG,
           ...(parsed.ankiConnect || {}),
+        },
+        vnSettings: {
+          ...DEFAULT_VN_SETTINGS,
+          ...(parsed.vnSettings || {}),
         },
       };
     } catch {
