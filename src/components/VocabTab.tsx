@@ -6,6 +6,7 @@ import {
   Check,
   EyeOff,
   Loader2,
+  PenTool,
   PlusCircle,
   Search,
   Star,
@@ -20,6 +21,7 @@ import type {
 } from '../types';
 import { useT } from '../i18n';
 import { SpeakButton } from './SpeakButton';
+import { KanjiWritingPanel } from './KanjiWritingPanel';
 import { extractFocusedSentence } from '../utils/contextSnippet';
 
 interface VocabTabProps {
@@ -70,6 +72,8 @@ export const VocabTab: React.FC<VocabTabProps> = ({
   const [commonOnly, setCommonOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeVocab, setActiveVocab] = useState<VocabEntryResult | null>(null);
+  const [writingChar, setWritingChar] = useState<string | null>(null);
+  const [showWritingStudio, setShowWritingStudio] = useState(false);
   const [globalResults, setGlobalResults] = useState<VocabEntryResult[]>([]);
 
   useEffect(() => {
@@ -262,12 +266,55 @@ export const VocabTab: React.FC<VocabTabProps> = ({
             )}
           </div>
 
+          <div className="detail-section-box">
+            <div className="popup-sub-heading" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>
+                {settings.language === 'vi'
+                  ? '✍️ Cách viết, Thứ tự nét & Cách nhận diện'
+                  : '✍️ Stroke Order & Recognition'}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowWritingStudio((v) => !v)}
+              >
+                <PenTool size={12} />
+                <span>
+                  {showWritingStudio
+                    ? settings.language === 'vi'
+                      ? 'Thu gọn'
+                      : 'Hide'
+                    : settings.language === 'vi'
+                      ? 'Mở bảng viết'
+                      : 'Open Studio'}
+                </span>
+              </button>
+            </div>
+            {showWritingStudio && (
+              <KanjiWritingPanel
+                word={activeVocab.headword || activeVocab.reading}
+                initialChar={writingChar || undefined}
+                language={settings.language}
+                compact
+                onClose={() => setShowWritingStudio(false)}
+              />
+            )}
+          </div>
+
           {activeVocab.kanjiBreakdown.length > 0 && (
             <div className="detail-section-box">
               <div className="popup-sub-heading">{t('kanjiBreakdownHeading')}</div>
               <div className="kanji-detail-list">
                 {activeVocab.kanjiBreakdown.map((k) => (
-                  <div key={k.char} className="kanji-detail-row">
+                  <button
+                    key={k.char}
+                    type="button"
+                    className="kanji-detail-row kanji-detail-clickable"
+                    onClick={() => {
+                      setWritingChar(k.char);
+                      setShowWritingStudio(true);
+                    }}
+                  >
                     <div className="kanji-big">{k.char}</div>
                     <div className="kanji-info">
                       <div className="kanji-meanings-line">
@@ -279,7 +326,7 @@ export const VocabTab: React.FC<VocabTabProps> = ({
                         {k.kun && <span>Kun: {k.kun}</span>}
                       </div>
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>

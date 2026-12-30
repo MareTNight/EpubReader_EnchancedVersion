@@ -14,6 +14,7 @@ extraResources:
     filter:
       - "bees-ultimate-grammar-dictionary-en.zip"
       - "vocab-bundle.json.gz"
+      - "kanjivg-bundle.json.gz"
   - from: resources/live2d
     to: live2d
     filter:

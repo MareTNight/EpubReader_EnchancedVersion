@@ -199,6 +199,19 @@ export class CoreVocabEngine {
     return { ...this.meta };
   }
 
+  getKanjiDetail(ch: string): KanjiDetail | null {
+    const raw = this.kanjiMap[ch];
+    if (!raw) return null;
+    return {
+      char: ch,
+      on: raw[0],
+      kun: raw[1],
+      meanings: raw[2],
+      jlpt: raw[3],
+      strokes: raw[4],
+    };
+  }
+
   private extractKanjiBreakdown(text: string): KanjiDetail[] {
     const out: KanjiDetail[] = [];
     const seen = new Set<string>();
@@ -858,5 +871,156 @@ export class CoreVocabEngine {
     const ankiBracket = `${before.bracket}${midSpace}<span class="ttsu-target" style="color:#b86b2b;">${targetB}</span>${after.bracket}`;
 
     return { rubyHtml, ankiBracket };
+  }
+
+  /**
+   * Researches and extracts high-frequency useful vocabulary & collocation phrases
+   * directly from real Bunpro/DoJG grammar example sentences using Kuromoji + 219k JMdict.
+   */
+  extractGrammarCollocations(
+    examples: Array<{ jp: string; en?: string; highlight?: string }>,
+    grammarHeadword: string,
+    tokenizer: TokenizerLike | null
+  ): Array<{
+    id: string;
+    headword: string;
+    reading: string;
+    jlpt: JlptLevel;
+    common: boolean;
+    meaning: string;
+    pitch: number[];
+    posVi: string;
+    posEn: string;
+    collocationPhrase: string;
+    exampleJp: string;
+    exampleEn: string;
+  }> {
+    if (!this.meta.loaded || !tokenizer || !examples || examples.length === 0) return [];
+    const cleanGrammar = (grammarHeadword || '').replace(/^[〜～・\s]+|[〜～・\s]+$/g, '');
+
+    const posLabel = (pos: string, pos1: string): [string, string] => {
+      if (pos === '動詞') return ['Động từ', 'Verb'];
+      if (pos === '形容詞') return ['Tính từ い', 'i-Adj'];
+      if (pos === '名詞' && pos1 === '形容動詞語幹') return ['Tính từ な', 'na-Adj'];
+      if (pos === '副詞') return ['Phó từ', 'Adverb'];
+      return ['Danh từ', 'Noun'];
+    };
+
+    const SKIP_WORDS = new Set([
+      'こと', 'もの', 'ところ', 'ため', 'よう', 'これ', 'それ', 'あれ', '私', 'わたし', '彼', '彼女',
+      'あなた', '人', '今', '今日', '昨日', '明日', 'する', 'いる', 'ある', 'なる', 'できる', 'いう',
+      '思う', '行く', '来る', '見る', 'の', 'ん', 'はず', 'わけ', 'まま',
+    ]);
+
+    const candidateMap = new Map<
+      string,
+      {
+        id: string;
+        headword: string;
+        reading: string;
+        jlpt: JlptLevel;
+        common: boolean;
+        meaning: string;
+        pitch: number[];
+        posVi: string;
+        posEn: string;
+        collocationPhrase: string;
+        exampleJp: string;
+        exampleEn: string;
+        score: number;
+      }
+    >();
+
+    for (const ex of examples.slice(0, 8)) {
+      const sent = (ex.jp || '').trim();
+      if (!sent) continue;
+      const targetStr = (ex.highlight || cleanGrammar).trim();
+      const targetIdx = targetStr ? sent.indexOf(targetStr) : -1;
+      const tokens = tokenizer.tokenize(sent);
+
+      let cursor = 0;
+      for (const tok of tokens) {
+        const surf = tok.surface_form || '';
+        const tokStart = sent.indexOf(surf, cursor);
+        if (tokStart >= 0) cursor = tokStart + surf.length;
+        const pos = tok.pos || '';
+        const pos1 = tok.pos_detail_1 || '';
+        if (
+          pos !== '動詞' &&
+          pos !== '形容詞' &&
+          pos !== '副詞' &&
+          !(pos === '名詞' && (pos1 === '一般' || pos1 === 'サ変接続' || pos1 === '形容動詞語幹'))
+        ) {
+          continue;
+        }
+        const base = tok.basic_form && tok.basic_form !== '*' ? tok.basic_form : surf;
+        if (!base || base.length < 2 || SKIP_WORDS.has(base)) continue;
+        if (cleanGrammar && (cleanGrammar.includes(base) || base.includes(cleanGrammar))) continue;
+
+        const idxs = this.lookupIndex.get(base) || this.lookupIndex.get(surf);
+        if (!idxs || idxs.length === 0) continue;
+
+        // Pick best JMdict entry (prefer common + JLPT)
+        let bestEntry: RawVocabTuple | null = null;
+        let bestRank = -1;
+        for (const i of idxs) {
+          const e = this.entries[i];
+          if (!e) continue;
+          const jlpt = normalizeJlpt(e[5]);
+          const r = (e[4] ? 10 : 0) + JLPT_SORT_WEIGHT[jlpt] * 2 + (e[1] === base ? 4 : 0);
+          if (r > bestRank) {
+            bestRank = r;
+            bestEntry = e;
+          }
+        }
+        if (!bestEntry) continue;
+
+        const jlpt = normalizeJlpt(bestEntry[5]);
+        const meaning = (bestEntry[7]?.[0]?.[1] || []).slice(0, 3).join('; ');
+        if (!meaning) continue;
+
+        // Score higher if word sits right before the grammar target (true collocation!)
+        const distToTarget =
+          targetIdx >= 0 && tokStart >= 0 ? targetIdx - (tokStart + surf.length) : 99;
+        const isDirectCollocate = distToTarget >= 0 && distToTarget <= 4;
+        const score =
+          (isDirectCollocate ? 14 : 0) +
+          (bestEntry[4] ? 8 : 0) +
+          (jlpt !== 'other' ? 5 : 0) +
+          (KANJI_RE.test(bestEntry[1]) ? 3 : 0);
+
+        const [posVi, posEn] = posLabel(pos, pos1);
+        const collocationPhrase =
+          isDirectCollocate && targetIdx >= 0
+            ? sent.slice(tokStart, Math.min(sent.length, targetIdx + targetStr.length))
+            : targetStr
+              ? `${surf}…${targetStr}`
+              : surf;
+
+        const prev = candidateMap.get(bestEntry[0]);
+        if (!prev || score > prev.score) {
+          candidateMap.set(bestEntry[0], {
+            id: bestEntry[0],
+            headword: bestEntry[1],
+            reading: bestEntry[2],
+            jlpt,
+            common: Boolean(bestEntry[4]),
+            meaning,
+            pitch: bestEntry[6] || [],
+            posVi,
+            posEn,
+            collocationPhrase,
+            exampleJp: sent,
+            exampleEn: ex.en || '',
+            score,
+          });
+        }
+      }
+    }
+
+    return [...candidateMap.values()]
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 8)
+      .map(({ score: _s, ...rest }) => rest);
   }
 }

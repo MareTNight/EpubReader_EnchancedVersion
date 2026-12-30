@@ -31,10 +31,12 @@ Read Japanese EPUB novels in vertical or horizontal layout with **Bunpro-style J
   - **8,589** **JLPT N5–N1** tags
   - **242,145** **Kanjium Pitch Accent** downstep entries
   - **10,384** **KANJIDIC2** Kanji breakdowns (On/Kun, meanings, strokes, JLPT)
-- Hold **`Shift` + Hover** over any Japanese word for instant deinflected lookup, pitch accent, real example sentences, audio playback, and 1-click SRS / Anki mining — with **8-direction drag-to-resize & Ctrl+Wheel zoom**.
+- **KanjiVG Stroke Order, Trace Pad & Visual Recognition (`6,587` Kanji + Kana offline)**: Click **`Viết`** or any Kanji chip to watch animated stroke order with stroke numbers & speed controls, practice tracing with mouse/stylus, inspect **Sino-Vietnamese (Âm Hán Việt)** & Kangxi radicals, and compare **visually confusable Kanji** (`待 vs 持 vs 特 vs 時`).
+- **Pinned `Shift + Click` Lookup Window**: Drag & resize your lookup window once — it stays pinned in place and swaps words smoothly in-place on `Shift + Click` without ever jumping over your reading text (1-click toggle for `Shift + Hover` or Float mode).
 
-### 3. Immersion Arcade — 5 Offline Mini-Games
-- **🎓 Bunpro Cloze Drill (JLPT N5–N1)**: Authentic fill-in-the-blank Japanese sentences from Bunpro & DoJG (`［　　　］`), supporting **live Romaji→Hiragana IME typing** + **4-Choice mode**, **2-tier Bunpro Hints**, audio playback, and 1-click sync to JLPT Mastery / SRS Deck / Anki.
+### 3. Immersion Arcade — 6 Offline Mini-Games
+- **🎓 Bunpro Cloze Drill (JLPT N5–N1)**: Authentic fill-in-the-blank Japanese sentences from Bunpro & DoJG (`［　　　］`), supporting **live Romaji→Hiragana IME typing** + **4-Choice mode**, **Ghost Retry** for missed items, **Bunpro Orange "Almost there!" near-miss feedback**, live **Kuromoji Furigana**, inline **Formula & Breakdown drawer**, and 1-click sync to JLPT Mastery / SRS Deck / Anki.
+- **🔧 Conjugation & Formula Connect Drill**: Practice connecting high-frequency useful words (`食べる`, `行く`, `静か`, `雨`...) into JLPT N5–N1 formulas with smart learner-trap distractors and step-by-step explanations.
 - **⚔️ Kanji Reading Blitz**: Falling Kanji reading speed challenge (live Romaji→Hiragana or 4-Choice).
 - **🎵 Pitch Accent Dojo**: Tokyo pitch accent ear-training with visual mora curves (`Heiban / Atamadaka / Nakadaka / Odaka`).
 - **🧩 Sentence Scramble**: Kuromoji-chunked Japanese sentence builder with audio replay.

@@ -151,6 +151,46 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     anchorRect: DOMRect;
     contextSentence: string;
   } | null>(null);
+  const [popupPinned, setPopupPinned] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem('ttsu_hover_popup_pinned_v1');
+      return raw === null ? true : raw === '1';
+    } catch {
+      return true;
+    }
+  });
+  const [lookupTriggerMode, setLookupTriggerMode] = useState<'click' | 'hover'>(() => {
+    try {
+      const raw = localStorage.getItem('ttsu_lookup_trigger_v1');
+      return raw === 'hover' ? 'hover' : 'click';
+    } catch {
+      return 'click';
+    }
+  });
+
+  const togglePopupPinned = useCallback(() => {
+    setPopupPinned((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('ttsu_hover_popup_pinned_v1', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleLookupTriggerMode = useCallback(() => {
+    setLookupTriggerMode((prev) => {
+      const next = prev === 'click' ? 'hover' : 'click';
+      try {
+        localStorage.setItem('ttsu_lookup_trigger_v1', next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   const [viewportSize, setViewportSize] = useState({ width: 800, height: 600 });
 
@@ -480,9 +520,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     refreshHighlights,
   ]);
 
-  // Perform Shift+Hover Yomitan scan at coordinates (x, y)
+  // Perform Shift+Click (default) or Shift+Hover Yomitan scan at coordinates (x, y)
   const triggerHoverScan = useCallback(
-    (clientX: number, clientY: number) => {
+    (clientX: number, clientY: number, force = false) => {
       if (!settings.shiftHoverLookup || !vocabReady) return;
       const contentEl = contentRef.current;
       const viewportEl = viewportRef.current;
@@ -498,7 +538,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       if (!scan || !scan.textSlice) return;
 
       const cacheKey = scan.textSlice.slice(0, 12);
-      if (cacheKey === lastScannedSliceRef.current && hoverPopup) return;
+      if (!force && cacheKey === lastScannedSliceRef.current && hoverPopup) return;
       lastScannedSliceRef.current = cacheKey;
 
       const seq = ++hoverSeqRef.current;
@@ -523,6 +563,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const handleReaderMouseMove = (e: React.MouseEvent) => {
     lastMouseRef.current = { x: e.clientX, y: e.clientY, inside: true };
+    if (lookupTriggerMode !== 'hover') return;
     if (!e.shiftKey || !settings.shiftHoverLookup) return;
     if (pointerInPopupRef.current) return;
 
@@ -556,7 +597,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
   const goNextPage = useCallback(() => {
     setActiveGrammarKey(null);
-    setHoverPopup(null);
+    if (!popupPinned) setHoverPopup(null);
     setSelectionBtn(null);
     if (pageIndex < totalPages - 1) {
       setPageIndex((p) => p + 1);
@@ -564,11 +605,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       setChapterIndex((c) => c + 1);
       setPageIndex(0);
     }
-  }, [pageIndex, totalPages, epub, chapterIndex]);
+  }, [pageIndex, totalPages, epub, chapterIndex, popupPinned]);
 
   const goPrevPage = useCallback(() => {
     setActiveGrammarKey(null);
-    setHoverPopup(null);
+    if (!popupPinned) setHoverPopup(null);
     setSelectionBtn(null);
     if (pageIndex > 0) {
       setPageIndex((p) => p - 1);
@@ -577,9 +618,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
       setChapterIndex((c) => c - 1);
       setPageIndex(0);
     }
-  }, [pageIndex, chapterIndex]);
+  }, [pageIndex, chapterIndex, popupPinned]);
 
-  // Keyboard shortcuts + pressing Shift while hovering immediately scans!
+  // Keyboard shortcuts + optional Shift-hover scan
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -589,7 +630,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         return;
       }
 
-      if (e.key === 'Shift' && !e.repeat && lastMouseRef.current.inside && settings.shiftHoverLookup) {
+      if (
+        lookupTriggerMode === 'hover' &&
+        e.key === 'Shift' &&
+        !e.repeat &&
+        lastMouseRef.current.inside &&
+        settings.shiftHoverLookup
+      ) {
         triggerHoverScan(lastMouseRef.current.x, lastMouseRef.current.y);
         return;
       }
@@ -632,6 +679,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
     settings.showHighlights,
     settings.sidebarOpen,
     settings.shiftHoverLookup,
+    lookupTriggerMode,
     goNextPage,
     goPrevPage,
     onUpdateSettings,
@@ -695,8 +743,18 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   };
 
   const handleContentClick = (e: React.MouseEvent) => {
-    setHoverPopup(null);
-    lastScannedSliceRef.current = '';
+    // Shift + Click: update the pinned lookup window seamlessly in-place without moving/re-spawning!
+    if (e.shiftKey && settings.shiftHoverLookup) {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerHoverScan(e.clientX, e.clientY, true);
+      return;
+    }
+
+    if (!popupPinned) {
+      setHoverPopup(null);
+      lastScannedSliceRef.current = '';
+    }
     const target = e.target as HTMLElement | null;
     const mark = target?.closest('mark[data-gr-key]') as HTMLElement | null;
     if (mark && mark.dataset.grKey) {
@@ -960,7 +1018,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
 
               <footer className="reader-footer">
                 <div className="footer-hint-left" title={t('shiftHoverHint')}>
-                  {settings.shiftHoverLookup ? 'Shift + Hover = Vocab • Ctrl + Scroll = Zoom' : currentChapter?.title}
+                  {settings.shiftHoverLookup
+                    ? `${lookupTriggerMode === 'click' ? 'Shift + Click' : 'Shift + Hover'} = Vocab (${popupPinned ? 'Ghim' : 'Nổi'}) • Ctrl + Scroll = Zoom`
+                    : currentChapter?.title}
                 </div>
 
                 <div className="footer-slider-wrap">
@@ -1145,7 +1205,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
         </button>
       )}
 
-      {/* Floating Shift + Hover Yomitan-style Popup with Real Example Sentences */}
+      {/* Persistent Pinned Shift + Click / Shift + Hover Lookup Window */}
       {hoverPopup && (
         <HoverVocabPopup
           result={hoverPopup.result}
@@ -1156,6 +1216,10 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           minedKeys={minedKeys}
           ankiAddedKeys={ankiAddedKeys}
           ankiPendingKeys={ankiPendingKeys}
+          pinned={popupPinned}
+          lookupTriggerMode={lookupTriggerMode}
+          onTogglePinned={togglePopupPinned}
+          onToggleLookupTriggerMode={toggleLookupTriggerMode}
           onSetVocabStatus={onSetVocabStatus}
           onMineHoverMatch={(m: HoverLookupMatch, sentence: string, target) =>
             onMineCard({

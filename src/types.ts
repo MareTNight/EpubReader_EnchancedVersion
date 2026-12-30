@@ -455,6 +455,54 @@ export interface BunproClozeQuestion {
   source: string;
 }
 
+export interface KanjiComponentInfo {
+  char: string;
+  nameVi: string;
+  nameEn: string;
+}
+
+export interface SimilarKanjiPeer {
+  char: string;
+  hanViet: string;
+  meaning: string;
+  radical: string;
+  radicalNameVi: string;
+  diffNoteVi: string;
+  diffNoteEn: string;
+}
+
+export interface KanjiWritingInfo {
+  char: string;
+  isKana: boolean;
+  strokes: string[];
+  strokeCount: number;
+  hanViet: string;
+  on: string;
+  kun: string;
+  meanings: string[];
+  jlpt: string;
+  radical: KanjiComponentInfo | null;
+  components: KanjiComponentInfo[];
+  recognitionTipVi: string;
+  recognitionTipEn: string;
+  similarKanji: SimilarKanjiPeer[];
+}
+
+export interface GrammarCollocationItem {
+  id: string;
+  headword: string;
+  reading: string;
+  jlpt: JlptLevel;
+  common: boolean;
+  meaning: string;
+  pitch: number[];
+  posVi: string;
+  posEn: string;
+  collocationPhrase: string;
+  exampleJp: string;
+  exampleEn: string;
+}
+
 export interface DesktopApi {
   getLibrary: () => Promise<BookMeta[]>;
   addBookFromPath: (filePath: string) => Promise<BookMeta>;
@@ -625,6 +673,11 @@ export interface DesktopApi {
     targetWord?: string,
     targetReading?: string
   ) => Promise<{ rubyHtml: string; ankiBracket: string }>;
+  lookupKanjiWriting: (word: string) => Promise<KanjiWritingInfo[]>;
+  extractGrammarCollocations: (
+    examples: Array<{ jp: string; en?: string; highlight?: string }>,
+    headword: string
+  ) => Promise<GrammarCollocationItem[]>;
 
   // Cross-Device JSON Sync Backup / Restore
   exportBackupJson: () => Promise<string>;

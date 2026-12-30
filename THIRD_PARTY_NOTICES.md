@@ -21,3 +21,9 @@ This project is built on top of and inspired by several remarkable open-source p
 
 ## Core Open-Source Libraries
 - Electron, React, TypeScript, Vite, Vitest, JSZip, PixiJS (`pixi.js`), `pixi-live2d-display`, Lucide Icons, `msedge-tts`, and the FSRS-5 spaced repetition algorithm (inspired by open-spaced-repetition).
+
+---
+
+## Kanji Stroke Order, Radicals & Sino-Vietnamese Readings
+- **KanjiVG** (`r20220427`): Copyright © Ulrich Apel — licensed under **Creative Commons Attribution-ShareAlike 3.0 Unported (CC BY-SA 3.0)** (https://kanjivg.tagaini.net/).
+- **Unicode Unihan Database (`kVietnamese` & Variants)**: Copyright © Unicode, Inc. — licensed under the **Unicode License v3** (https://www.unicode.org/license.txt).

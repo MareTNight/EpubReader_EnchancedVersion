@@ -73,6 +73,10 @@ function getBundledVocabBundlePath(): string {
   return getBundledResourcePath('dictionaries', 'vocab-bundle.json.gz');
 }
 
+function getBundledKanjiVgBundlePath(): string {
+  return getBundledResourcePath('dictionaries', 'kanjivg-bundle.json.gz');
+}
+
 function getSampleEpubPath(): string {
   return getBundledResourcePath('samples', 'sample-japanese-story.epub');
 }
@@ -115,6 +119,7 @@ function startGrammarWorker(): void {
     kuromojiDictPath: getKuromojiDictPath(),
     zipPath,
     vocabBundlePath: getBundledVocabBundlePath(),
+    kanjiVgBundlePath: getBundledKanjiVgBundlePath(),
     cacheDir,
     isCustom: hasCustom,
   }).catch((err) => {
@@ -598,6 +603,17 @@ function registerIpcHandlers(): void {
     'grammar:buildFurigana',
     (_e, sentence: string, targetWord = '', targetReading = '') =>
       callWorker('buildFurigana', { sentence, targetWord, targetReading })
+  );
+  ipcMain.handle('kanji:lookupWriting', (_e, word: string) =>
+    callWorker('lookupKanjiWriting', { word })
+  );
+  ipcMain.handle(
+    'grammar:extractCollocations',
+    (
+      _e,
+      examples: Array<{ jp: string; en?: string; highlight?: string }>,
+      headword: string
+    ) => callWorker('extractGrammarCollocations', { examples, headword })
   );
 
   // Cross-Device JSON Backup & Restore (Windows <-> Android)

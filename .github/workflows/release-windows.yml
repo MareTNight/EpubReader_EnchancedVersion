@@ -37,7 +37,7 @@ jobs:
         run: |
           npx tsc --noEmit
           npx tsc -p tsconfig.electron.json --noEmit
-          npx vitest run tests/bunproGrammar.test.ts tests/grammarEngine.test.ts tests/ankiConnectAndGames.test.ts
+          npx vitest run tests/bunproGrammar.test.ts tests/grammarEngine.test.ts tests/ankiConnectAndGames.test.ts tests/kanjiAndDrills.test.ts
 
       - name: Package Windows 1-Click Setup & Portable (.exe)
         run: npm run dist:win

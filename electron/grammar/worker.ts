@@ -1,7 +1,9 @@
 import { parentPort } from 'node:worker_threads';
 import fs from 'node:fs';
+import zlib from 'node:zlib';
 import { OfflineGrammarEngine } from './grammarEngine';
 import { OfflineVocabEngine } from './vocabEngine';
+import { CoreKanjiStrokeEngine, type RawKanjiVgBundle } from './kanjiStrokeCore';
 import { loadYomitanDictionary } from './yomitanLoader';
 import type { AnalyzePageSentenceInput } from './types';
 
@@ -11,6 +13,7 @@ if (!parentPort) {
 
 const grammarEngine = new OfflineGrammarEngine();
 const vocabEngine = new OfflineVocabEngine();
+const kanjiStrokeEngine = new CoreKanjiStrokeEngine();
 
 let initPromise: Promise<void> | null = null;
 let currentDictInfo = {
@@ -43,7 +46,9 @@ interface WorkerRequest {
     | 'chunkSentence'
     | 'buildFurigana'
     | 'listJlptGrammar'
-    | 'getBunproClozePool';
+    | 'getBunproClozePool'
+    | 'lookupKanjiWriting'
+    | 'extractGrammarCollocations';
   payload?: Record<string, unknown>;
 }
 
@@ -51,6 +56,7 @@ async function handleInit(
   kuromojiDictPath: string,
   zipPath: string,
   vocabBundlePath: string,
+  kanjiVgBundlePath: string,
   cacheDir: string,
   isCustom: boolean
 ) {
@@ -70,20 +76,39 @@ async function handleInit(
         vocabEngine.loadBundle(vocabBundlePath);
       }
     })(),
+    (async () => {
+      if (kanjiVgBundlePath && fs.existsSync(kanjiVgBundlePath)) {
+        try {
+          const raw = zlib.gunzipSync(fs.readFileSync(kanjiVgBundlePath)).toString('utf8');
+          kanjiStrokeEngine.loadParsedBundle(JSON.parse(raw) as RawKanjiVgBundle);
+        } catch (err) {
+          console.error('[KanjiVG] Failed to load bundle:', err);
+        }
+      }
+    })(),
   ]);
 }
 
 parentPort.on('message', async (msg: WorkerRequest) => {
   try {
     if (msg.type === 'init') {
-      const { kuromojiDictPath, zipPath, vocabBundlePath, cacheDir, isCustom } = msg.payload as {
-        kuromojiDictPath: string;
-        zipPath: string;
-        vocabBundlePath: string;
-        cacheDir: string;
-        isCustom: boolean;
-      };
-      initPromise = handleInit(kuromojiDictPath, zipPath, vocabBundlePath, cacheDir, isCustom);
+      const { kuromojiDictPath, zipPath, vocabBundlePath, kanjiVgBundlePath, cacheDir, isCustom } =
+        msg.payload as {
+          kuromojiDictPath: string;
+          zipPath: string;
+          vocabBundlePath: string;
+          kanjiVgBundlePath?: string;
+          cacheDir: string;
+          isCustom: boolean;
+        };
+      initPromise = handleInit(
+        kuromojiDictPath,
+        zipPath,
+        vocabBundlePath,
+        kanjiVgBundlePath || '',
+        cacheDir,
+        isCustom
+      );
       await initPromise;
       parentPort!.postMessage({ id: msg.id, ok: true, result: currentDictInfo });
       return;
@@ -225,6 +250,25 @@ parentPort.on('message', async (msg: WorkerRequest) => {
       const limit = Number(msg.payload?.limit || 12);
       const keys = Array.isArray(msg.payload?.keys) ? (msg.payload?.keys as string[]) : undefined;
       const res = await grammarEngine.getBunproClozePool({ jlpt, limit, keys });
+      parentPort!.postMessage({ id: msg.id, ok: true, result: res });
+      return;
+    }
+
+    if (msg.type === 'lookupKanjiWriting') {
+      const word = String(msg.payload?.word || '');
+      const res = kanjiStrokeEngine.lookupWord(word, vocabEngine);
+      parentPort!.postMessage({ id: msg.id, ok: true, result: res });
+      return;
+    }
+
+    if (msg.type === 'extractGrammarCollocations') {
+      const examples = (msg.payload?.examples as Array<{ jp: string; en?: string; highlight?: string }>) || [];
+      const headword = String(msg.payload?.headword || '');
+      const res = vocabEngine.extractGrammarCollocations(
+        examples,
+        headword,
+        grammarEngine.getTokenizer()
+      );
       parentPort!.postMessage({ id: msg.id, ok: true, result: res });
       return;
     }

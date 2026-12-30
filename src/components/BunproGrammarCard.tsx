@@ -7,17 +7,21 @@ import {
   Eye,
   EyeOff,
   GitCompare,
+  HelpCircle,
   Languages,
   Layers,
   Loader2,
+  PenTool,
   PlusCircle,
   Send,
   Sparkles,
 } from 'lucide-react';
-import type { AppSettings, GrammarEntryDetail, JlptLevel } from '../types';
+import type { AppSettings, GrammarCollocationItem, GrammarEntryDetail, JlptLevel } from '../types';
 import { parseGrammarDetailRich, type RichGrammarExample } from '../utils/grammarRichParser';
+import { CONJUGATION_CHEATSHEET, decodeGrammarFormulas } from '../utils/grammarFormulaExplainer';
 import { SpeakButton } from './SpeakButton';
 import { YomitanRenderer } from './YomitanRenderer';
+import { KanjiWritingPanel } from './KanjiWritingPanel';
 
 interface BunproGrammarCardProps {
   detail: GrammarEntryDetail;
@@ -109,10 +113,14 @@ export const BunproGrammarCard: React.FC<BunproGrammarCardProps> = ({
   const isVi = settings.language === 'vi';
   const ankiEnabled = Boolean(settings.ankiConnect?.enabled);
   const rich = useMemo(() => parseGrammarDetailRich(detail), [detail]);
+  const decodedFormulas = useMemo(() => decodeGrammarFormulas(rich.structures), [rich.structures]);
 
   const [showFurigana, setShowFurigana] = useState(true);
   const [showTranslations, setShowTranslations] = useState(true);
+  const [showCheatSheet, setShowCheatSheet] = useState(false);
   const [furiganaMap, setFuriganaMap] = useState<Record<string, string>>({});
+  const [collocations, setCollocations] = useState<GrammarCollocationItem[]>([]);
+  const [writingCollocWord, setWritingCollocWord] = useState<string | null>(null);
   const [viData, setViData] = useState<CachedViGrammar | null>(() => loadViCache(detail.key));
   const [translatingVi, setTranslatingVi] = useState(false);
   const [viError, setViError] = useState<string | null>(null);
@@ -121,7 +129,24 @@ export const BunproGrammarCard: React.FC<BunproGrammarCardProps> = ({
     setViData(loadViCache(detail.key));
     setViError(null);
     setFuriganaMap({});
-  }, [detail.key]);
+    setWritingCollocWord(null);
+    setCollocations([]);
+    if (rich.examples.length > 0 && window.desktopApi.extractGrammarCollocations) {
+      let cancelled = false;
+      window.desktopApi
+        .extractGrammarCollocations(
+          rich.examples.slice(0, 8).map((e) => ({ jp: e.jp, en: e.en, highlight: e.highlight })),
+          detail.headword
+        )
+        .then((list) => {
+          if (!cancelled) setCollocations(list || []);
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [detail.key, detail.headword, rich.examples]);
 
   // Build real Kuromoji Ruby Furigana for visible example sentences when Furigana is enabled
   useEffect(() => {
@@ -283,20 +308,152 @@ export const BunproGrammarCard: React.FC<BunproGrammarCardProps> = ({
         </div>
       )}
 
-      {/* Structure / Formation Rules */}
-      {rich.structures.length > 0 && (
+      {/* Decoded Easy-to-Understand Structure / Formation Formulas */}
+      {decodedFormulas.length > 0 && (
         <div className="bunpro-section bunpro-structure-box">
           <div className="bunpro-section-kicker">
             <Layers size={13} />
-            <span>{isVi ? 'Cấu trúc nối từ (Structure / Formation)' : 'Structure / Formation'}</span>
+            <span>
+              {isVi
+                ? 'Công thức nối từ dễ hiểu (Structure / Formation)'
+                : 'Visual Structure & Formation Rules'}
+            </span>
+            <button
+              type="button"
+              className="formula-cheat-toggle"
+              onClick={() => setShowCheatSheet((v) => !v)}
+            >
+              <HelpCircle size={12} />
+              <span>{isVi ? 'Bảng chia thể' : 'Conjugation Guide'}</span>
+            </button>
           </div>
-          <div className="bunpro-structure-list">
-            {rich.structures.map((rule, i) => (
-              <div key={i} className="bunpro-structure-pill">
-                {rule}
+
+          <div className="bunpro-formula-rows">
+            {decodedFormulas.map((row, i) =>
+              row.isExampleArrow ? (
+                <div key={i} className="bunpro-formula-arrow-ex" lang="ja">
+                  ↳ {row.raw}
+                </div>
+              ) : (
+                <div key={i} className="bunpro-formula-row">
+                  <div className="formula-chip-chain">
+                    {row.tokens.map((tok, ti) => (
+                      <React.Fragment key={ti}>
+                        {ti > 0 && <span className="formula-plus">+</span>}
+                        <span
+                          className={`formula-slot slot-${tok.kind} ${tok.isDropped ? 'is-dropped' : ''}`}
+                          title={
+                            isVi
+                              ? `${tok.labelVi}${tok.exampleJp ? ` (vd: ${tok.exampleJp})` : ''}`
+                              : tok.labelEn
+                          }
+                        >
+                          {tok.raw}
+                        </span>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                  {(isVi ? row.plainExplanationVi : row.plainExplanationEn) && (
+                    <div className="formula-plain-explain">
+                      👉 {isVi ? row.plainExplanationVi : row.plainExplanationEn}
+                    </div>
+                  )}
+                </div>
+              )
+            )}
+          </div>
+
+          {showCheatSheet && (
+            <div className="formula-cheatsheet">
+              <div className="formula-cheatsheet-title">
+                {isVi
+                  ? '📖 Cách đọc nhanh ký hiệu công thức tiếng Nhật:'
+                  : '📖 Quick Japanese Formula Notation Reference:'}
+              </div>
+              <div className="formula-cheat-grid">
+                {CONJUGATION_CHEATSHEET.map((row) => (
+                  <div key={row.code} className="formula-cheat-row">
+                    <span className={`formula-slot slot-${row.kind}`}>{row.code}</span>
+                    <div className="formula-cheat-desc">
+                      <strong>{isVi ? row.nameVi : row.nameEn}</strong>
+                      {isVi && <div className="formula-cheat-how">{row.howVi}</div>}
+                      <div className="formula-cheat-ex" lang="ja">
+                        vd: {row.example}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Useful High-Frequency Collocations & Vocabulary researched from real examples */}
+      {collocations.length > 0 && (
+        <div className="bunpro-section bunpro-colloc-box">
+          <div className="bunpro-section-kicker">
+            <Sparkles size={13} />
+            <span>
+              {isVi
+                ? `Từ vựng & Cụm từ hữu dụng hay đi kèm (${collocations.length})`
+                : `Useful High-Frequency Collocations (${collocations.length})`}
+            </span>
+          </div>
+          <div className="bunpro-colloc-grid">
+            {collocations.map((col) => (
+              <div key={col.id} className="bunpro-colloc-card">
+                <div className="bunpro-colloc-top">
+                  <div className="bunpro-colloc-head">
+                    <strong className="bunpro-colloc-word" lang="ja">
+                      {col.headword}
+                    </strong>
+                    {col.reading && col.reading !== col.headword && (
+                      <span className="bunpro-colloc-rd">【{col.reading}】</span>
+                    )}
+                    <span className={`jlpt-badge jlpt-${col.jlpt.toLowerCase()}`}>
+                      {col.jlpt === 'other' ? 'Vocab' : col.jlpt}
+                    </span>
+                    <span className="bunpro-colloc-pos">
+                      {isVi ? col.posVi : col.posEn}
+                    </span>
+                  </div>
+                  <div className="bunpro-colloc-btns">
+                    <SpeakButton
+                      text={col.headword}
+                      reading={col.reading}
+                      isSingleWord
+                      size={12}
+                    />
+                    <button
+                      type="button"
+                      className={`mini-deck-btn ${writingCollocWord === col.headword ? 'mined' : ''}`}
+                      onClick={() =>
+                        setWritingCollocWord((cur) => (cur === col.headword ? null : col.headword))
+                      }
+                      title={isVi ? 'Xem thứ tự nét viết & cách nhận diện' : 'Stroke order & recognition'}
+                    >
+                      <PenTool size={11} />
+                    </button>
+                  </div>
+                </div>
+                <div className="bunpro-colloc-mean">{col.meaning}</div>
+                {col.collocationPhrase && (
+                  <div className="bunpro-colloc-phrase" lang="ja">
+                    🔗 {col.collocationPhrase}
+                  </div>
+                )}
               </div>
             ))}
           </div>
+          {writingCollocWord && (
+            <KanjiWritingPanel
+              word={writingCollocWord}
+              language={settings.language}
+              compact
+              onClose={() => setWritingCollocWord(null)}
+            />
+          )}
         </div>
       )}
 

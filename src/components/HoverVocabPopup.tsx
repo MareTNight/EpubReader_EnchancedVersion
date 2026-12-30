@@ -6,6 +6,10 @@ import {
   GripHorizontal,
   Languages,
   Loader2,
+  MousePointerClick,
+  PenTool,
+  Pin,
+  PinOff,
   PlusCircle,
   RotateCcw,
   Sparkles,
@@ -15,6 +19,7 @@ import {
 import type { AppSettings, HoverLookupMatch, HoverLookupResult, StudyStatus } from '../types';
 import { useT } from '../i18n';
 import { SpeakButton } from './SpeakButton';
+import { KanjiWritingPanel } from './KanjiWritingPanel';
 
 interface HoverVocabPopupProps {
   result: HoverLookupResult;
@@ -25,6 +30,10 @@ interface HoverVocabPopupProps {
   minedKeys: Set<string>;
   ankiAddedKeys?: Set<string>;
   ankiPendingKeys?: Set<string>;
+  pinned: boolean;
+  lookupTriggerMode: 'click' | 'hover';
+  onTogglePinned: () => void;
+  onToggleLookupTriggerMode: () => void;
   onSetVocabStatus: (vocabId: string, status: StudyStatus) => void;
   onMineHoverMatch: (
     match: HoverLookupMatch,
@@ -41,14 +50,48 @@ interface HoverVocabPopupProps {
 type ResizeDir = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
 const SIZE_STORAGE_KEY = 'ttsu_hover_popup_size_v1';
+const POS_STORAGE_KEY = 'ttsu_hover_popup_pos_v2';
 const ZOOM_STORAGE_KEY = 'ttsu_hover_popup_zoom_v1';
-const DEFAULT_W = 460;
-const DEFAULT_H = 470;
+const DEFAULT_W = 470;
+const DEFAULT_H = 500;
 const MIN_W = 310;
 const MIN_H = 240;
 const MIN_ZOOM = 0.75;
 const MAX_ZOOM = 1.9;
 const MARGIN = 12;
+
+function loadSavedPos(): { left: number; top: number } | null {
+  try {
+    const raw = localStorage.getItem(POS_STORAGE_KEY);
+    if (raw) {
+      const p = JSON.parse(raw) as { left?: number; top?: number };
+      if (typeof p.left === 'number' && typeof p.top === 'number') {
+        return { left: p.left, top: p.top };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function savePos(left: number, top: number) {
+  try {
+    localStorage.setItem(POS_STORAGE_KEY, JSON.stringify({ left: Math.round(left), top: Math.round(top) }));
+  } catch {
+    // ignore
+  }
+}
+
+function clampBoxToViewport(left: number, top: number, width: number, height: number) {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const w = Math.max(MIN_W, Math.min(width, vw - MARGIN * 2));
+  const h = Math.max(MIN_H, Math.min(height, vh - MARGIN * 2));
+  const l = Math.max(MARGIN, Math.min(left, vw - w - MARGIN));
+  const t = Math.max(MARGIN, Math.min(top, vh - h - MARGIN));
+  return { left: Math.round(l), top: Math.round(t), width: Math.round(w), height: Math.round(h) };
+}
 
 function loadSavedZoom(): number {
   try {
@@ -146,6 +189,10 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
   minedKeys,
   ankiAddedKeys,
   ankiPendingKeys,
+  pinned,
+  lookupTriggerMode,
+  onTogglePinned,
+  onToggleLookupTriggerMode,
   onSetVocabStatus,
   onMineHoverMatch,
   onOpenGrammar,
@@ -158,12 +205,32 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
   const isVi = settings.language === 'vi';
 
   const [box, setBox] = useState(() => {
-    const saved = loadSavedSize();
-    return computeClampedRect(anchorRect, saved.width, saved.height);
+    const savedSize = loadSavedSize();
+    if (pinned) {
+      const savedPos = loadSavedPos();
+      if (savedPos) {
+        return clampBoxToViewport(savedPos.left, savedPos.top, savedSize.width, savedSize.height);
+      }
+      // First-time pinned placement: dock cleanly at bottom-left so it avoids covering right sidebar & top text
+      return clampBoxToViewport(
+        22,
+        Math.max(66, window.innerHeight - savedSize.height - 56),
+        savedSize.width,
+        savedSize.height
+      );
+    }
+    return computeClampedRect(anchorRect, savedSize.width, savedSize.height);
   });
   const [popupZoom, setPopupZoom] = useState<number>(() => loadSavedZoom());
   const [interacting, setInteracting] = useState(false);
+  const [writingTarget, setWritingTarget] = useState<{
+    matchId: string;
+    word: string;
+    char?: string;
+  } | null>(null);
+  const [swapPulse, setSwapPulse] = useState(false);
   const popupRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const boxRef = useRef(box);
   boxRef.current = box;
 
@@ -187,11 +254,22 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  // Re-anchor smoothly when user scans a new word, keeping their preferred width/height!
+  // When a new word is looked up:
+  // - If pinned (DEFAULT): keep window 100% stationary at user's chosen spot, only swap content smoothly!
+  // - If unpinned: float near the newly clicked/hovered word.
   useEffect(() => {
-    const saved = loadSavedSize();
-    setBox(computeClampedRect(anchorRect, saved.width, saved.height));
-  }, [anchorRect]);
+    setWritingTarget(null);
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+    setSwapPulse(true);
+    const timer = window.setTimeout(() => setSwapPulse(false), 260);
+    if (!pinned) {
+      const saved = loadSavedSize();
+      setBox(computeClampedRect(anchorRect, saved.width, saved.height));
+    }
+    return () => window.clearTimeout(timer);
+  }, [result, anchorRect, pinned]);
 
   // Keep popup clamped if window resizes
   useEffect(() => {
@@ -226,7 +304,9 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
       const vh = window.innerHeight;
       const left = Math.max(MARGIN, Math.min(vw - orig.width - MARGIN, orig.left + (ev.clientX - startX)));
       const top = Math.max(MARGIN, Math.min(vh - orig.height - MARGIN, orig.top + (ev.clientY - startY)));
-      setBox({ ...orig, left: Math.round(left), top: Math.round(top) });
+      const next = { ...orig, left: Math.round(left), top: Math.round(top) };
+      setBox(next);
+      savePos(next.left, next.top);
     };
 
     const onUp = () => {
@@ -289,6 +369,7 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
       };
       setBox(next);
       saveSize(next.width, next.height);
+      savePos(next.left, next.top);
     };
 
     const onUp = () => {
@@ -350,16 +431,50 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
         onMouseDown={startDragMove}
         title={
           isVi
-            ? 'Giữ chuột kéo để di chuyển • Kéo cạnh/góc để mở rộng bảng tra'
-            : 'Drag header to move • Drag any edge/corner to resize'
+            ? 'Giữ chuột kéo để đặt vị trí cố định • Kéo cạnh/góc để mở rộng bảng tra'
+            : 'Drag header to place permanently • Drag any edge/corner to resize'
         }
       >
         <span className="popup-topbar-label">
           <GripHorizontal size={13} className="popup-drag-grip" />
           <Sparkles size={13} />
-          <span>JMdict + Tatoeba + Pitch</span>
+          <span>JMdict + KanjiVG</span>
         </span>
         <div className="popup-topbar-actions">
+          <button
+            type="button"
+            className={`popup-mini-btn ${pinned ? 'is-pinned' : ''}`}
+            onClick={onTogglePinned}
+            title={
+              pinned
+                ? isVi
+                  ? 'Đang ghim cố định vị trí (Shift+Click chỉ đổi nội dung, không che chữ). Bấm để bỏ ghim.'
+                  : 'Position pinned (Shift+Click updates in-place). Click to float near cursor.'
+                : isVi
+                  ? 'Đang nổi theo vị trí chữ. Bấm để ghim cố định.'
+                  : 'Floating near word. Click to pin position.'
+            }
+          >
+            {pinned ? <Pin size={12} /> : <PinOff size={12} />}
+            <span>{pinned ? (isVi ? 'Ghim' : 'Pin') : isVi ? 'Nổi' : 'Float'}</span>
+          </button>
+          <button
+            type="button"
+            className="popup-mini-btn"
+            onClick={onToggleLookupTriggerMode}
+            title={
+              lookupTriggerMode === 'click'
+                ? isVi
+                  ? 'Chế độ hiện tại: Shift + Click để đổi từ. Bấm để chuyển sang Shift + Rê chuột.'
+                  : 'Current mode: Shift + Click. Click to switch to Shift + Hover.'
+                : isVi
+                  ? 'Chế độ hiện tại: Shift + Rê chuột. Bấm để chuyển sang Shift + Click.'
+                  : 'Current mode: Shift + Hover. Click to switch to Shift + Click.'
+            }
+          >
+            <MousePointerClick size={12} />
+            <span>{lookupTriggerMode === 'click' ? 'Shift+Click' : 'Shift+Hover'}</span>
+          </button>
           {Math.round(popupZoom * 100) !== 100 && (
             <button
               type="button"
@@ -402,7 +517,7 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
         </div>
       </div>
 
-      <div className="popup-scroll" style={{ zoom: popupZoom }}>
+      <div ref={scrollRef} className={`popup-scroll ${swapPulse ? 'popup-swap-pulse' : ''}`} style={{ zoom: popupZoom }}>
         {result.grammarHint && (
           <div className="popup-grammar-banner">
             <div className="popup-grammar-info">
@@ -471,6 +586,25 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
                 </div>
 
                 <div className="card-actions">
+                  <button
+                    type="button"
+                    className={`mini-deck-btn ${writingTarget?.matchId === m.id ? 'mined' : ''}`}
+                    onClick={() =>
+                      setWritingTarget((cur) =>
+                        cur?.matchId === m.id
+                          ? null
+                          : { matchId: m.id, word: m.headword || m.reading }
+                      )
+                    }
+                    title={
+                      isVi
+                        ? 'Xem thứ tự nét viết, tập vẽ & cách nhận diện Kanji'
+                        : 'View stroke order, draw practice & Kanji recognition'
+                    }
+                  >
+                    <PenTool size={12} />
+                    <span>{isVi ? 'Viết' : 'Write'}</span>
+                  </button>
                   <button
                     type="button"
                     className={`mini-deck-btn ${isMined ? 'mined' : ''}`}
@@ -572,13 +706,43 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
                 </div>
               )}
 
+              {writingTarget?.matchId === m.id && (
+                <KanjiWritingPanel
+                  word={writingTarget.word}
+                  initialChar={writingTarget.char}
+                  language={settings.language}
+                  compact
+                  onClose={() => setWritingTarget(null)}
+                />
+              )}
+
               {idx === 0 && m.kanjiBreakdown.length > 0 && (
                 <div className="popup-kanji-strip">
                   {m.kanjiBreakdown.map((k) => (
-                    <div key={k.char} className="kanji-mini-chip" title={`${k.on} / ${k.kun}`}>
+                    <button
+                      key={k.char}
+                      type="button"
+                      className={`kanji-mini-chip kanji-mini-btn ${
+                        writingTarget?.matchId === m.id && writingTarget?.char === k.char
+                          ? 'active'
+                          : ''
+                      }`}
+                      onClick={() =>
+                        setWritingTarget({
+                          matchId: m.id,
+                          word: m.headword,
+                          char: k.char,
+                        })
+                      }
+                      title={
+                        isVi
+                          ? `${k.char} (${k.on} / ${k.kun}) — Bấm để xem thứ tự nét & cách nhận diện`
+                          : `${k.char} (${k.on} / ${k.kun}) — Click for stroke order & recognition`
+                      }
+                    >
                       <span className="kanji-char">{k.char}</span>
                       <span className="kanji-mean">{k.meanings.slice(0, 2).join(', ')}</span>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}

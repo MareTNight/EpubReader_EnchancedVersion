@@ -99,6 +99,11 @@ const desktopApi = {
     ipcRenderer.invoke('grammar:getClozePool', opts),
   buildSentenceFurigana: (sentence: string, targetWord?: string, targetReading?: string) =>
     ipcRenderer.invoke('grammar:buildFurigana', sentence, targetWord, targetReading),
+  lookupKanjiWriting: (word: string) => ipcRenderer.invoke('kanji:lookupWriting', word),
+  extractGrammarCollocations: (
+    examples: Array<{ jp: string; en?: string; highlight?: string }>,
+    headword: string
+  ) => ipcRenderer.invoke('grammar:extractCollocations', examples, headword),
 
   // Cross-Device JSON Sync Backup / Restore
   exportBackupJson: () => ipcRenderer.invoke('sync:exportBackupJson'),
