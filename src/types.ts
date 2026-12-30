@@ -691,6 +691,46 @@ export interface DesktopApi {
     mergedVocab: number;
     updatedBooks: number;
   }>;
+
+  // In-App GitHub Releases Updater
+  getAppVersion: () => Promise<string>;
+  checkForUpdate: () => Promise<AppUpdateCheckResult>;
+  openReleasePage: (url?: string) => Promise<boolean>;
+  downloadAndInstallUpdate: (req: {
+    url: string;
+    fileName: string;
+    mode?: 'setup' | 'portable';
+  }) => Promise<{ ok: boolean; launched: boolean; filePath: string }>;
+  onUpdateProgress: (cb: (progress: UpdateDownloadProgress) => void) => () => void;
+}
+
+export interface UpdateAssetInfo {
+  name: string;
+  url: string;
+  size: number;
+}
+
+export interface AppUpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  releaseName: string;
+  releaseNotes: string;
+  publishedAt?: string;
+  setupAsset?: UpdateAssetInfo;
+  portableAsset?: UpdateAssetInfo;
+  isPortableRuntime: boolean;
+  error?: string;
+}
+
+export interface UpdateDownloadProgress {
+  phase: 'downloading' | 'launching' | 'completed' | 'error';
+  receivedBytes: number;
+  totalBytes: number;
+  percent: number;
+  filePath?: string;
+  error?: string;
 }
 
 declare global {

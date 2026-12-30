@@ -22,6 +22,14 @@ import {
   type AnkiConnectConfig,
 } from './srs/ankiConnect';
 import type { Rating } from './srs/fsrs';
+import {
+  checkForGitHubUpdate,
+  downloadUpdateBinary,
+  GITHUB_RELEASES_WEB_URL,
+  GITHUB_REPO_NAME,
+  GITHUB_REPO_OWNER,
+  launchDetachedInstaller,
+} from './updater/githubUpdater';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -667,6 +675,78 @@ function registerIpcHandlers(): void {
       updatedBooks,
     };
   });
+
+  // In-App GitHub Releases Updater (1-Click Check, Download & Install)
+  ipcMain.handle('updater:getVersion', () => app.getVersion());
+
+  ipcMain.handle('updater:check', async () => {
+    return checkForGitHubUpdate(app.getVersion(), net.fetch.bind(net) as unknown as typeof fetch);
+  });
+
+  ipcMain.handle('updater:openReleasePage', async (_e, url?: string) => {
+    const repoPrefix = `https://github.com/${GITHUB_REPO_OWNER}/${GITHUB_REPO_NAME}`;
+    const safeUrl =
+      typeof url === 'string' && url.startsWith(repoPrefix) ? url : GITHUB_RELEASES_WEB_URL;
+    await shell.openExternal(safeUrl);
+    return true;
+  });
+
+  ipcMain.handle(
+    'updater:downloadAndInstall',
+    async (_e, req: { url: string; fileName: string; mode?: 'setup' | 'portable' }) => {
+      const sendProgress = (p: Record<string, unknown>) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('updater:progress', p);
+        }
+      };
+      try {
+        const destDir = path.join(app.getPath('temp'), 'ttsu-updates');
+        const filePath = await downloadUpdateBinary({
+          url: req.url,
+          fileName: req.fileName,
+          destDir,
+          currentVersion: app.getVersion(),
+          fetchFn: net.fetch.bind(net) as unknown as typeof fetch,
+          onProgress: (p) => sendProgress(p as unknown as Record<string, unknown>),
+        });
+
+        if (req.mode === 'portable') {
+          shell.showItemInFolder(filePath);
+          sendProgress({
+            phase: 'completed',
+            receivedBytes: 1,
+            totalBytes: 1,
+            percent: 100,
+            filePath,
+          });
+          return { ok: true, launched: false, filePath };
+        }
+
+        sendProgress({
+          phase: 'launching',
+          receivedBytes: 1,
+          totalBytes: 1,
+          percent: 100,
+          filePath,
+        });
+        launchDetachedInstaller(filePath);
+        setTimeout(() => {
+          app.quit();
+        }, 450);
+        return { ok: true, launched: true, filePath };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        sendProgress({
+          phase: 'error',
+          receivedBytes: 0,
+          totalBytes: 0,
+          percent: 0,
+          error: msg,
+        });
+        throw err;
+      }
+    }
+  );
 }
 
 app.whenReady().then(() => {

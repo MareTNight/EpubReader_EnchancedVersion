@@ -31,7 +31,8 @@
 1. Open the **[Releases page](https://github.com/MareTNight/EpubReader_EnchancedVersion/releases/latest)** and download **`Ttsu-Grammar-Reader-Setup-x.x.x.exe`** *(recommended — 1-click install, no admin prompt, auto-creates Desktop & Start Menu shortcuts, fastest launch)*.
    - Prefer zero installation? Download **`Ttsu-Grammar-Reader-Portable-x.x.x.exe`** instead.
 2. Double-click the `.exe` — **all dictionaries & sample EPUB are pre-bundled 100% offline** (no API keys or manual dictionary imports required).
-3. *(If Windows Defender SmartScreen appears on first launch because this is an unsigned free open-source build, click **More info → Run anyway**.)*
+3. **Built-in 1-Click In-App Updates**: From `v1.4.2` onward, the app automatically checks GitHub Releases on launch (and anytime via **Settings → General → Check for Updates**) and lets you download & install updates in 1 click while preserving 100% of your EPUB library, reading progress, and SRS deck.
+4. *(If Windows Defender SmartScreen appears on first launch because this is an unsigned free open-source build, click **More info → Run anyway**.)*
 
 ---
 

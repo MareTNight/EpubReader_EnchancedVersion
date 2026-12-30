@@ -109,6 +109,20 @@ const desktopApi = {
   exportBackupJson: () => ipcRenderer.invoke('sync:exportBackupJson'),
   exportBackupDialog: () => ipcRenderer.invoke('sync:exportBackupDialog'),
   importBackupJson: (rawJson: string) => ipcRenderer.invoke('sync:importBackupJson', rawJson),
+
+  // In-App GitHub Releases Updater
+  getAppVersion: () => ipcRenderer.invoke('updater:getVersion'),
+  checkForUpdate: () => ipcRenderer.invoke('updater:check'),
+  openReleasePage: (url?: string) => ipcRenderer.invoke('updater:openReleasePage', url),
+  downloadAndInstallUpdate: (req: { url: string; fileName: string; mode?: 'setup' | 'portable' }) =>
+    ipcRenderer.invoke('updater:downloadAndInstall', req),
+  onUpdateProgress: (cb: (progress: Record<string, unknown>) => void) => {
+    const listener = (_event: unknown, data: Record<string, unknown>) => cb(data);
+    ipcRenderer.on('updater:progress', listener);
+    return () => {
+      ipcRenderer.removeListener('updater:progress', listener);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld('desktopApi', desktopApi);

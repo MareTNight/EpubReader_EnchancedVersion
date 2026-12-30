@@ -6613,3 +6613,79 @@ mark.gr-mark.gr-active {
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
+
+/* In-App GitHub Releases Update Banner */
+.app-update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  background: linear-gradient(90deg, rgba(20, 184, 166, 0.16), rgba(14, 165, 233, 0.14));
+  border-bottom: 1px solid rgba(20, 184, 166, 0.42);
+  color: var(--text);
+  font-size: 13px;
+  z-index: 60;
+}
+
+.app-update-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.app-update-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.app-update-text {
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.app-update-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.app-update-progress-track {
+  width: 150px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.28);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.app-update-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #14b8a6, #38bdf8);
+  transition: width 120ms ease;
+}
+
+.settings-update-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.settings-update-progress .app-update-progress-track {
+  flex: 1;
+  width: auto;
+}

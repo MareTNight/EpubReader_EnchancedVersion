@@ -22,11 +22,13 @@ import type {
   AnkiConnectMetaResult,
   AnkiConnectSettings,
   AppSettings,
+  AppUpdateCheckResult,
   CustomBgType,
   DictionaryInfo,
   L2dMode,
   ThemeMode,
   TranslationProvider,
+  UpdateDownloadProgress,
   VocabDictionaryInfo,
   VoicePreset,
   WritingMode,
@@ -39,6 +41,13 @@ interface SettingsModalProps {
   settings: AppSettings;
   dictInfo: DictionaryInfo | null;
   vocabDictInfo: VocabDictionaryInfo | null;
+  appVersion?: string;
+  updateInfo?: AppUpdateCheckResult | null;
+  updateChecking?: boolean;
+  updateInstalling?: boolean;
+  updateProgress?: UpdateDownloadProgress | null;
+  onCheckForUpdate?: () => Promise<void> | void;
+  onInstallUpdate?: () => Promise<void> | void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onImportDictionary: () => Promise<void>;
   onResetDictionary: () => Promise<void>;
@@ -69,6 +78,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   settings,
   dictInfo,
   vocabDictInfo,
+  appVersion,
+  updateInfo,
+  updateChecking,
+  updateInstalling,
+  updateProgress,
+  onCheckForUpdate,
+  onInstallUpdate,
   onUpdateSettings,
   onImportDictionary,
   onResetDictionary,
@@ -1262,6 +1278,107 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={() => onUpdateSettings({ language: 'en' })}
                   >
                     English
+                  </button>
+                </div>
+              </div>
+
+              <hr className="divider" />
+
+              <div className="dict-info-card">
+                <div className="dict-info-head">
+                  <strong>
+                    {isVi ? '🚀 Cập nhật ứng dụng (GitHub Releases)' : '🚀 App Updates (GitHub Releases)'}
+                  </strong>
+                  <span className="pill-badge">
+                    v{appVersion || updateInfo?.currentVersion || '1.4.2'}
+                  </span>
+                </div>
+                <p className="muted-note" style={{ margin: '6px 0 10px' }}>
+                  {updateInfo?.error
+                    ? isVi
+                      ? `Không kiểm tra được lúc này (${updateInfo.error}).`
+                      : `Could not check for updates right now (${updateInfo.error}).`
+                    : updateInfo?.hasUpdate
+                      ? isVi
+                        ? `🎉 Có bản mới v${updateInfo.latestVersion}! Bấm cập nhật 1-Click để tự tải và cài đè — toàn bộ sách EPUB, tiến độ và thẻ SRS được giữ nguyên 100%.`
+                        : `🎉 Version v${updateInfo.latestVersion} is available! Click to download & install in-place — all EPUB books, progress & SRS cards stay intact.`
+                      : updateInfo
+                        ? isVi
+                          ? `✓ Bạn đang sử dụng phiên bản mới nhất (v${updateInfo.currentVersion}).`
+                          : `✓ You are running the latest version (v${updateInfo.currentVersion}).`
+                        : isVi
+                          ? 'Kiểm tra phiên bản mới nhất trực tiếp từ GitHub Releases (dữ liệu cá nhân luôn được giữ nguyên khi cập nhật).'
+                          : 'Check GitHub Releases for the latest version (your library & SRS data are always preserved).'}
+                </p>
+
+                {updateInstalling && updateProgress && (
+                  <div className="settings-update-progress">
+                    <div className="app-update-progress-track">
+                      <div
+                        className="app-update-progress-fill"
+                        style={{ width: `${Math.max(4, updateProgress.percent)}%` }}
+                      />
+                    </div>
+                    <span className="muted-note">
+                      {updateProgress.phase === 'launching'
+                        ? isVi
+                          ? 'Đang chạy bộ cài đặt & khởi động lại app...'
+                          : 'Launching installer & restarting...'
+                        : `${updateProgress.percent}% (${(updateProgress.receivedBytes / 1048576).toFixed(1)} / ${(Math.max(updateProgress.totalBytes, 1) / 1048576).toFixed(1)} MB)`}
+                    </span>
+                  </div>
+                )}
+
+                <div className="dict-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={updateChecking || updateInstalling}
+                    onClick={() => onCheckForUpdate?.()}
+                  >
+                    <RefreshCw size={14} className={updateChecking ? 'spin' : ''} />
+                    <span>
+                      {updateChecking
+                        ? isVi
+                          ? 'Đang kiểm tra...'
+                          : 'Checking...'
+                        : isVi
+                          ? 'Kiểm tra cập nhật'
+                          : 'Check for Updates'}
+                    </span>
+                  </button>
+
+                  {updateInfo?.hasUpdate && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={updateInstalling}
+                      onClick={() => onInstallUpdate?.()}
+                    >
+                      <Download size={14} />
+                      <span>
+                        {updateInstalling
+                          ? isVi
+                            ? 'Đang tải...'
+                            : 'Downloading...'
+                          : updateInfo.isPortableRuntime
+                            ? isVi
+                              ? `Tải Portable v${updateInfo.latestVersion}`
+                              : `Download Portable v${updateInfo.latestVersion}`
+                            : isVi
+                              ? `Cập nhật 1-Click lên v${updateInfo.latestVersion}`
+                              : `1-Click Update to v${updateInfo.latestVersion}`}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => window.desktopApi.openReleasePage?.(updateInfo?.releaseUrl)}
+                  >
+                    <ExternalLink size={14} />
+                    <span>GitHub Releases</span>
                   </button>
                 </div>
               </div>

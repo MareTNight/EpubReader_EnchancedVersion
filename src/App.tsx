@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AppSettings,
+  AppUpdateCheckResult,
   BookMeta,
   CompanionMood,
   DictionaryInfo,
   JlptLevel,
   StudyStatus,
+  UpdateDownloadProgress,
   VocabDictionaryInfo,
 } from './types';
 import { LibraryView } from './components/LibraryView';
@@ -69,6 +71,14 @@ export const App: React.FC = () => {
   const [dictInfo, setDictInfo] = useState<DictionaryInfo | null>(null);
   const [vocabDictInfo, setVocabDictInfo] = useState<VocabDictionaryInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // In-App GitHub Releases Updater state
+  const [appVersion, setAppVersion] = useState<string>('');
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateCheckResult | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateInstalling, setUpdateInstalling] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateDownloadProgress | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
 
   // SRS & External AnkiConnect state
   const [minedKeys, setMinedKeys] = useState<Set<string>>(new Set());
@@ -153,8 +163,94 @@ export const App: React.FC = () => {
 
     window.desktopApi.getDictionaryInfo().then(setDictInfo).catch(console.error);
     window.desktopApi.getVocabDictionaryInfo().then(setVocabDictInfo).catch(console.error);
+    window.desktopApi.getAppVersion?.().then(setAppVersion).catch(() => {});
     refreshSrsMeta();
   }, [refreshSrsMeta]);
+
+  const handleCheckForUpdate = useCallback(async (silent = false) => {
+    if (!window.desktopApi.checkForUpdate) return;
+    setUpdateChecking(true);
+    try {
+      const res = await window.desktopApi.checkForUpdate();
+      setUpdateInfo(res);
+      if (res.currentVersion) setAppVersion(res.currentVersion);
+      if (res.hasUpdate) {
+        let skipped = '';
+        try {
+          skipped = localStorage.getItem('ttsu_skipped_update_ver_v1') || '';
+        } catch {
+          // ignore
+        }
+        if (!silent || skipped !== res.latestVersion) {
+          setUpdateBannerDismissed(false);
+        } else {
+          setUpdateBannerDismissed(true);
+        }
+      }
+    } catch {
+      // ignore silent offline errors
+    } finally {
+      setUpdateChecking(false);
+    }
+  }, []);
+
+  // Silently check GitHub Releases once 3.5s after launch
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      handleCheckForUpdate(true);
+    }, 3500);
+    const unsub = window.desktopApi.onUpdateProgress?.((p) => {
+      setUpdateProgress(p);
+      if (p.phase === 'error' || p.phase === 'completed') {
+        setUpdateInstalling(false);
+      }
+    });
+    return () => {
+      window.clearTimeout(timer);
+      unsub?.();
+    };
+  }, [handleCheckForUpdate]);
+
+  const handleInstallUpdate = useCallback(async () => {
+    if (!updateInfo || updateInstalling) return;
+    const isPortable = updateInfo.isPortableRuntime;
+    const asset = isPortable
+      ? updateInfo.portableAsset || updateInfo.setupAsset
+      : updateInfo.setupAsset || updateInfo.portableAsset;
+    if (!asset) {
+      window.desktopApi.openReleasePage?.(updateInfo.releaseUrl);
+      return;
+    }
+    setUpdateInstalling(true);
+    setUpdateProgress({
+      phase: 'downloading',
+      receivedBytes: 0,
+      totalBytes: asset.size || 0,
+      percent: 0,
+    });
+    try {
+      const res = await window.desktopApi.downloadAndInstallUpdate({
+        url: asset.url,
+        fileName: asset.name,
+        mode: isPortable ? 'portable' : 'setup',
+      });
+      if (!res.launched && res.filePath) {
+        showAnkiToast(
+          'ok',
+          settings.language === 'vi'
+            ? `Đã tải bản Portable mới vào thư mục: ${res.filePath}`
+            : `Downloaded Portable update: ${res.filePath}`
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      showAnkiToast(
+        'err',
+        settings.language === 'vi' ? `Lỗi tải cập nhật: ${msg}` : `Update download failed: ${msg}`
+      );
+      setUpdateInstalling(false);
+    }
+  }, [updateInfo, updateInstalling, settings.language, showAnkiToast]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
@@ -390,6 +486,81 @@ export const App: React.FC = () => {
       <CustomBackgroundLayer settings={settings} />
 
       <div className="app-foreground">
+        {updateInfo?.hasUpdate && !updateBannerDismissed && (
+          <div className="app-update-banner" role="status">
+            <div className="app-update-left">
+              <span className="app-update-badge">NEW v{updateInfo.latestVersion}</span>
+              <span className="app-update-text">
+                {updateInstalling && updateProgress
+                  ? updateProgress.phase === 'launching'
+                    ? settings.language === 'vi'
+                      ? 'Đang mở trình cài đặt & khởi động lại app (dữ liệu của bạn được giữ nguyên 100%)...'
+                      : 'Launching installer & restarting app (all your data is preserved)...'
+                    : settings.language === 'vi'
+                      ? `Đang tải bản cập nhật v${updateInfo.latestVersion}... ${updateProgress.percent}% (${(updateProgress.receivedBytes / 1048576).toFixed(1)} / ${(Math.max(updateProgress.totalBytes, 1) / 1048576).toFixed(1)} MB)`
+                      : `Downloading v${updateInfo.latestVersion}... ${updateProgress.percent}% (${(updateProgress.receivedBytes / 1048576).toFixed(1)} / ${(Math.max(updateProgress.totalBytes, 1) / 1048576).toFixed(1)} MB)`
+                  : settings.language === 'vi'
+                    ? `Có bản cập nhật mới v${updateInfo.latestVersion} (hiện tại v${updateInfo.currentVersion}) — dữ liệu sách & SRS giữ nguyên 100%.`
+                    : `New version v${updateInfo.latestVersion} available (current v${updateInfo.currentVersion}) — all books & SRS data are preserved.`}
+              </span>
+            </div>
+
+            {updateInstalling && updateProgress && (
+              <div className="app-update-progress-track">
+                <div
+                  className="app-update-progress-fill"
+                  style={{ width: `${Math.max(4, updateProgress.percent)}%` }}
+                />
+              </div>
+            )}
+
+            <div className="app-update-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={updateInstalling}
+                onClick={handleInstallUpdate}
+              >
+                {updateInstalling
+                  ? settings.language === 'vi'
+                    ? 'Đang tải...'
+                    : 'Downloading...'
+                  : updateInfo.isPortableRuntime
+                    ? settings.language === 'vi'
+                      ? '⬇️ Tải bản Portable mới'
+                      : '⬇️ Download Portable'
+                    : settings.language === 'vi'
+                      ? '⬇️ Cập nhật 1-Click'
+                      : '⬇️ 1-Click Update'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => window.desktopApi.openReleasePage?.(updateInfo.releaseUrl)}
+              >
+                {settings.language === 'vi' ? 'Xem thay đổi' : 'Release Notes'}
+              </button>
+              {!updateInstalling && (
+                <button
+                  type="button"
+                  className="anki-toast-close"
+                  title={settings.language === 'vi' ? 'Ẩn thông báo bản này' : 'Dismiss for this version'}
+                  onClick={() => {
+                    setUpdateBannerDismissed(true);
+                    try {
+                      localStorage.setItem('ttsu_skipped_update_ver_v1', updateInfo.latestVersion);
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {gamesOpen ? (
           <MiniGamesView
             settings={settings}
@@ -526,6 +697,13 @@ export const App: React.FC = () => {
           settings={settings}
           dictInfo={dictInfo}
           vocabDictInfo={vocabDictInfo}
+          appVersion={appVersion}
+          updateInfo={updateInfo}
+          updateChecking={updateChecking}
+          updateInstalling={updateInstalling}
+          updateProgress={updateProgress}
+          onCheckForUpdate={() => handleCheckForUpdate(false)}
+          onInstallUpdate={handleInstallUpdate}
           onUpdateSettings={handleUpdateSettings}
           onImportDictionary={handleImportDictionary}
           onResetDictionary={handleResetDictionary}
