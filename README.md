@@ -1,100 +1,169 @@
-# Ttsu Grammar Reader (`EpubReader_EnchancedVersion`)
+<div align="center">
 
-An **offline-first Japanese EPUB Reader & Immersion Learning Desktop App** for **Windows (Electron + React + TypeScript)** — inspired by [ッツ Ebook Reader (`reader.ttsu.app`)](https://reader.ttsu.app/) and **Bunpro**.
+# 文 Ttsu Grammar Reader
 
-Read Japanese EPUB novels in vertical or horizontal layout with **Bunpro-style JLPT N5–N1 grammar explanations & library**, **page-level offline grammar & JLPT vocab analysis**, **Yomitan-style Shift+Hover lookup with real Tatoeba examples**, **Vietnamese & English batched translation**, **Japanese neural pronunciation with Stop control**, **FSRS-6 SRS Deck + AnkiConnect v6**, **5 offline Immersion Mini-Games (including Bunpro Cloze Drill)**, and an interactive **Live2D Cubism 3/4 companion** with real-time RMS lip-sync.
+### Offline-First Japanese EPUB Reader & Immersion Learning Suite for Windows
+
+*Inspired by [ッツ Ebook Reader](https://reader.ttsu.app/) & [Bunpro](https://bunpro.jp/) — built with Electron, React & TypeScript*
+
+[![GitHub Release](https://img.shields.io/github/v/release/MareTNight/EpubReader_EnchancedVersion?style=for-the-badge&color=14b8a6&label=Download%20Windows)](https://github.com/MareTNight/EpubReader_EnchancedVersion/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0ea5e9?style=for-the-badge&logo=windows)](https://github.com/MareTNight/EpubReader_EnchancedVersion/releases/latest)
+[![Offline Dictionaries](https://img.shields.io/badge/Offline%20Data-219k%20JMdict%20%E2%80%A2%206.5k%20KanjiVG-6366f1?style=for-the-badge)](#pre-bundled-offline-datasets)
+[![SRS](https://img.shields.io/badge/SRS-FSRS--6%20%2B%20AnkiConnect-f59e0b?style=for-the-badge)](#4-fsrs-6-immersion-srs-deck--ankiconnect-v6)
+[![License: MIT](https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge)](LICENSE)
+
+[**⚡ 1-Click Windows Download**](#-quick-download-for-windows-1-click-setup) • [**📸 Visual Showcase**](#-visual-feature-showcase) • [**📚 Offline Datasets**](#-pre-bundled-offline-datasets) • [**⌨️ Shortcuts**](#️-reader-shortcuts) • [**🛠️ Build from Source**](#️-build-from-source)
+
+<br />
+
+<img src="docs/screenshots/01-reader-kanji-studio.png" alt="Ttsu Grammar Reader — Japanese EPUB Reader with Pinned Shift+Click Lookup and KanjiVG Stroke Order Studio" width="100%" />
+
+*Read Japanese EPUB novels with automatic JLPT grammar highlights, a pinned `Shift + Click` dictionary window that never blocks your text, and an interactive KanjiVG stroke-order, Hán Việt & confusable-Kanji studio — 100% offline.*
+
+</div>
 
 ---
 
-## ⚡ Quick Download for Windows (1-Click Setup — No Coding Needed!)
+## ⚡ Quick Download for Windows (1-Click Setup)
 
 > **[⬇️ Download Latest Windows Installer (`Ttsu-Grammar-Reader-Setup.exe`)](https://github.com/MareTNight/EpubReader_EnchancedVersion/releases/latest)**
 
-1. Open the **[Releases page](https://github.com/MareTNight/EpubReader_EnchancedVersion/releases/latest)** and download **`Ttsu-Grammar-Reader-Setup-x.x.x.exe`** (recommended — fastest launch, auto-creates Desktop & Start Menu shortcuts, 1-click install with no admin prompt).
-   - Prefer no installation? Download **`Ttsu-Grammar-Reader-Portable-x.x.x.exe`** instead.
-2. Double-click the `.exe` — **everything is pre-bundled 100% offline** (Bee's 17-source Ultimate Grammar Dictionary with Bunpro + DoJG, 219k JMdict + Tatoeba + Kanjium Pitch + KANJIDIC2, Kuromoji, Live2D Hibiki, and sample EPUB).
+1. Open the **[Releases page](https://github.com/MareTNight/EpubReader_EnchancedVersion/releases/latest)** and download **`Ttsu-Grammar-Reader-Setup-x.x.x.exe`** *(recommended — 1-click install, no admin prompt, auto-creates Desktop & Start Menu shortcuts, fastest launch)*.
+   - Prefer zero installation? Download **`Ttsu-Grammar-Reader-Portable-x.x.x.exe`** instead.
+2. Double-click the `.exe` — **all dictionaries & sample EPUB are pre-bundled 100% offline** (no API keys or manual dictionary imports required).
 3. *(If Windows Defender SmartScreen appears on first launch because this is an unsigned free open-source build, click **More info → Run anyway**.)*
 
 ---
 
-## Key Features
+## 📸 Visual Feature Showcase
 
-### 1. Bunpro-Style JLPT N5–N1 Grammar Library & Page Analysis
-- Powered by **[Bee's Ultimate Grammar Dictionary](https://github.com/bee-san/bees-ultimate-grammar-dictionary)** (17 references including **Bunpro Grammar Reference**, **DoJG**, **AIUEO JLPT**, **くらべてわかる**, **IMABI**, **NINJAL**) + **Kuromoji** morphological analyzer + Japanese conjugation/colloquial deinflector (`〜ちゃう`, `〜なきゃ`, `〜てる`, `〜ざるを得ない`...).
-- **Bunpro-Grade Explanation Cards**: Core Meaning, Structure/Formation rules, About & Usage Nuance, Caution/Restrictions & Nuance Comparison callouts, interactive Example Sentences (Kuromoji Ruby Furigana toggle, audio, hide/show translation, 1-click `+ Deck` / `+ Anki`), Related Grammar chips, and **1-tap cached Vietnamese translation**.
-- **Dedicated JLPT N5–N1 Grammar Library**: Track `% Mastery` across N5–N1, filter by study status or `Bunpro Core`, and launch straight into **Bunpro Cloze Drill**.
-- Automatically scans **every visible EPUB page** (~10–25 ms), highlights grammar non-destructively, and syncs study status (`Known / Learning / Saved`) everywhere.
+### 1. EPUB Reader, Pinned `Shift + Click` Lookup & KanjiVG Stroke Studio
 
-### 2. Offline JLPT Vocabulary Suite & Yomitan-Style Shift+Hover Lookup
-- Bundled offline dataset (`resources/dictionaries/vocab-bundle.json.gz`, 10.3 MB) combining:
-  - **219,329** JMdict entries + **28,932** words with real bilingual **Tatoeba** example sentences
-  - **8,589** **JLPT N5–N1** tags
-  - **242,145** **Kanjium Pitch Accent** downstep entries
-  - **10,384** **KANJIDIC2** Kanji breakdowns (On/Kun, meanings, strokes, JLPT)
-- **KanjiVG Stroke Order, Trace Pad & Visual Recognition (`6,587` Kanji + Kana offline)**: Click **`Viết`** or any Kanji chip to watch animated stroke order with stroke numbers & speed controls, practice tracing with mouse/stylus, inspect **Sino-Vietnamese (Âm Hán Việt)** & Kangxi radicals, and compare **visually confusable Kanji** (`待 vs 持 vs 特 vs 時`).
-- **Pinned `Shift + Click` Lookup Window**: Drag & resize your lookup window once — it stays pinned in place and swaps words smoothly in-place on `Shift + Click` without ever jumping over your reading text (1-click toggle for `Shift + Hover` or Float mode).
-
-### 3. Immersion Arcade — 6 Offline Mini-Games
-- **🎓 Bunpro Cloze Drill (JLPT N5–N1)**: Authentic fill-in-the-blank Japanese sentences from Bunpro & DoJG (`［　　　］`), supporting **live Romaji→Hiragana IME typing** + **4-Choice mode**, **Ghost Retry** for missed items, **Bunpro Orange "Almost there!" near-miss feedback**, live **Kuromoji Furigana**, inline **Formula & Breakdown drawer**, and 1-click sync to JLPT Mastery / SRS Deck / Anki.
-- **🔧 Conjugation & Formula Connect Drill**: Practice connecting high-frequency useful words (`食べる`, `行く`, `静か`, `雨`...) into JLPT N5–N1 formulas with smart learner-trap distractors and step-by-step explanations.
-- **⚔️ Kanji Reading Blitz**: Falling Kanji reading speed challenge (live Romaji→Hiragana or 4-Choice).
-- **🎵 Pitch Accent Dojo**: Tokyo pitch accent ear-training with visual mora curves (`Heiban / Atamadaka / Nakadaka / Odaka`).
-- **🧩 Sentence Scramble**: Kuromoji-chunked Japanese sentence builder with audio replay.
-- **⚡ Grammar Sniper (60s)**: High-speed JLPT grammar recognition drill with `1–4` hotkeys.
-
-### 4. Vietnamese, English & Bilingual Translation
-- Translate individual paragraphs, highlighted selections, or the full visible page into **Vietnamese (`VI`)**, **English (`EN`)**, or **Bilingual (`VI + EN`)** using batched requests (preventing Google rate-limits) with offline disk caching.
-- Free built-in **Google Translate** (no API key required) + optional **DeepL** and **OpenAI / Ollama** providers.
-
-### 5. Japanese Pronunciation Audio + Instant Stop Control (`⏹`)
-- Multiple Japanese voice options: **Anime-tuned Female Neural (`ja-JP-NanamiNeural`)**, **JapanesePod101 native word studio clips**, local **VOICEVOX**, Google JA TTS, offline Windows **SAPI5**, and Web Speech fallback with offline audio caching.
-- **Instant Stop Control (`⏹`)**: Every audio button toggles dynamically (`🔊 → ⏳ → ⏹`) with a floating **Mini Audio Control Bar**.
-
-### 6. FSRS-6 Immersion SRS Deck & External AnkiConnect v6 Bridge
-- Official **21-parameter FSRS-6 DSR scheduler** (Anki 25.07+ compatible) with **True Retention**, **PassFail 2**, **Undo (`Ctrl+Z`)**, **Bury (`B`)**, **60-day Heatmap**, **14-day Forecast**, full deck/card editor, and native **`.apkg` export**.
-- **AnkiConnect v6 Direct Push**: 1-click add to your external **Anki Desktop** using a sleek Core10k-inspired dark serif template with Kuromoji Furigana and separate **Word + Sentence audio** buttons.
-- **1-Click Backup & Restore (`.json`)**: Smart-merge backup/restore across devices.
-
-### 7. Custom Background & Interactive Live2D Cubism 3/4 Companion
-- Custom Image/GIF/Video wallpapers and built-in Ambient animations (Sakura petals, Rain, Starry Night).
-- Built-in **Hibiki (Live2D Cubism 3/4)** & **Chibi WebGL ArtMesh 2.5D** companion with **zero-delay 60fps Web Audio RMS lip-sync**, pointer eye-tracking, expressions, and custom `.zip` Live2D import.
+- **Vertical (`縦書き`) & Horizontal (`横書き`) Reading**: Smooth paginated EPUB layout with Ruby Furigana toggle, JLPT color-coded highlights, `Ctrl + Scroll` zoom for both reading pane & sidebar, and a clutter-free footer with a dedicated **`?`** Shortcuts Guide.
+- **Pinned `Shift + Click` Lookup Window**: Drag & resize the lookup panel once — it stays pinned in place and swaps word entries seamlessly on `Shift + Click` without ever jumping over the sentence you're reading *(1-click toggle for `Shift + Hover` or Float mode)*.
+- **KanjiVG Stroke Order & Recognition Studio (`6,587` Kanji + Kana offline)**:
+  - **Animated stroke-order player** with stroke numbers, step controls (`◀` / `▶`), and speed controls (`0.6x` / `1x` / `1.6x`).
+  - **Interactive Trace Practice Canvas** with faint guide toggle, undo & clear.
+  - **Visual Recognition Breakdown**: **Sino-Vietnamese (`Âm Hán Việt`)** including Japanese Shinjitai readings (`図 → ĐỒ`, `学 → HỌC`), Kangxi radical & component decomposition, and clickable **visually confusable Kanji peers** (`待` vs `持 / 特 / 時 / 侍`) highlighting the exact differing radical.
 
 ---
 
-## Getting Started (Build from Source)
+### 2. Bunpro-Grade JLPT N5–N1 Grammar Breakdown, Visual Formulas & Collocations
+
+<img src="docs/screenshots/02-bunpro-grammar-formulas.png" alt="Bunpro-style JLPT Grammar Analysis with Color-Coded Visual Formula Decoder and Useful Collocations" width="100%" />
+
+- **Page-Level Offline Grammar Engine (~10–25 ms/page)**: Powered by **[Bee's Ultimate Grammar Dictionary](https://github.com/bee-san/bees-ultimate-grammar-dictionary)** (17 sources including **Bunpro Grammar**, **DoJG**, **AIUEO JLPT**, **くらべてわかる**, **IMABI**, **NINJAL**) + **Kuromoji** morphological analyzer + colloquial deinflector (`〜ちゃう`, `〜なきゃ`, `〜てる`, `〜ざるを得ない`...).
+- **Color-Coded Visual Formula Decoder**: Automatically decodes cryptic grammar notation (`［い］Adjective［い̶］`, `［る1］Verb`, `V-masu stem`, `普通形`...) into color-coded badges with concrete examples and an expandable **Quick Conjugation Guide**.
+- **Useful Collocations Extractor**: Automatically pulls high-frequency companion words from authentic example sentences (with audio & 1-click `Write` Kanji studio).
+- **1-Tap Vietnamese Translation & Dedicated JLPT N5–N1 Library**: Track `% Mastery` across N5–N1, filter by `Bunpro Core` or study status, and launch straight into drills.
+
+---
+
+### 3. Immersion Arcade — 6 Offline Japanese Learning Mini-Games
+
+<img src="docs/screenshots/06-immersion-arcade-hub.png" alt="Immersion Arcade Hub — 6 Offline Japanese Learning Mini-Games" width="100%" />
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/03-bunpro-cloze-drill.png" alt="Bunpro Cloze Drill with live Kuromoji Furigana and Ghost Retry" width="100%" />
+      <br />
+      <b>🎓 Bunpro Cloze Drill (N5–N1)</b><br />
+      <sub>Fill-in-the-blank real Japanese sentences with live Romaji→Hiragana IME or 4-Choice, <b>Ghost Retry</b>, <b>Bunpro Orange near-miss hints</b>, live Kuromoji Furigana & inline Formula drawer.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/screenshots/04-conjugation-connect-drill.png" alt="Conjugation and Formula Connect Drill with JLPT formula hints and learner-trap distractors" width="100%" />
+      <br />
+      <b>🔧 Conjugation & Formula Connect Drill</b><br />
+      <sub>Practice connecting high-frequency words (<code>食べる</code>, <code>行く</code>, <code>静か</code>, <code>雨</code>...) directly into JLPT N5–N1 formulas with smart learner-trap distractors & step-by-step explanations.</sub>
+    </td>
+  </tr>
+</table>
+
+Plus 4 additional offline arcade modes:
+- **⚔️ Kanji Reading Blitz** — Falling Kanji reading speed challenge with live Romaji→Hiragana IME.
+- **🎵 Pitch Accent Dojo** — Tokyo pitch accent ear-training with visual mora curves (`Heiban / Atamadaka / Nakadaka / Odaka`).
+- **🧩 Sentence Scramble** — Kuromoji-chunked Light Novel / Tatoeba sentence builder with audio.
+- **⚡ Grammar Sniper (60s)** — Rapid-fire JLPT grammar discrimination with `1–4` hotkeys.
+
+---
+
+### 4. FSRS-6 Immersion SRS Deck & AnkiConnect v6
+
+<img src="docs/screenshots/05-srs-fsrs6-deck.png" alt="FSRS-6 Immersion SRS Deck Review Screen with Dual Audio, Pitch Accent, and AnkiConnect Push" width="100%" />
+
+- **21-Parameter FSRS-6 Scheduler** (Anki 25.07+ compatible) with **True Retention**, **PassFail 2**, **Undo (`Ctrl+Z`)**, **Bury (`B`)**, **60-day Heatmap**, **14-day Forecast**, full card/deck editor, and native **`.apkg` export**.
+- **External Anki Desktop Bridge (AnkiConnect v6)**: 1-click `+ Anki` directly from the reader or lookup popup using a sleek Core10k-inspired dark serif note template with Kuromoji Furigana and **separate Word + Sentence audio buttons**.
+- **Cross-Device `.json` Backup & Restore**: Smart-merge your SRS cards, JLPT grammar progress, and reading positions cleanly.
+
+---
+
+### 5. More Immersion Features
+- **Vietnamese, English & Bilingual Translation**: Translate highlighted passages or the entire visible page into `VI`, `EN`, or `VI + EN` via batched requests (avoiding rate limits) with offline disk caching (built-in free Google Translate + optional DeepL / OpenAI / Ollama).
+- **Japanese Neural Audio + Instant Stop (`⏹`)**: Anime-tuned female neural voice (`ja-JP-NanamiNeural`), native JapanesePod101 word studio audio, local **VOICEVOX**, Google JA TTS, offline Windows SAPI5, and floating Mini Audio Control Bar.
+- **Custom Backgrounds & Live2D Cubism 3/4 Companion**: Custom Image/GIF/Video wallpapers, ambient effects (Sakura, Rain, Starry Night), and interactive **Hibiki Live2D** with zero-delay 60fps Web Audio RMS lip-sync and custom `.zip` Live2D import.
+
+---
+
+## 📚 Pre-Bundled Offline Datasets
+
+| Dataset | Coverage | Role in App |
+| :--- | :---: | :--- |
+| **Bee's Ultimate Grammar Dictionary** | **17 sources** (Bunpro, DoJG, IMABI, NINJAL...) | Page grammar scanning, JLPT N5–N1 Library & Cloze Drills |
+| **JMdict (EDRDG)** | **219,329 entries** | Instant `Shift + Click` lookup, JLPT vocab filter & collocations |
+| **Kanjium Pitch Accent** | **242,145 entries** | Tokyo pitch downstep tags & Pitch Accent Dojo |
+| **Tatoeba Bilingual Corpus** | **28,932 words** | Real bilingual Japanese–English example sentences |
+| **KANJIDIC2** | **10,384 Kanji** | On/Kun readings, meanings, stroke counts & JLPT levels |
+| **KanjiVG + Unicode Unihan** | **6,587 chars** | Animated stroke order, trace canvas, Hán Việt & confusable Kanji |
+| **Kuromoji IPADIC** | Full Japanese morphology | Offline tokenization, deinflection, Furigana & Sentence Scramble |
+
+---
+
+## ⌨️ Reader Shortcuts
+
+| Shortcut / Control | Action |
+| :--- | :--- |
+| `Shift + Click` *(default)* | Look up word & update the **pinned** lookup window in-place |
+| `Shift + Hover` *(toggle)* | Classic Yomitan hover-to-lookup mode |
+| `Write` / click Kanji badge | Open **KanjiVG Stroke Order, Trace Pad & Hán Việt Studio** |
+| `Ctrl + Scroll` | Zoom reading text or right analysis sidebar independently |
+| `←` / `→` or Mouse Wheel | Turn pages forward / backward |
+| Highlight any passage | Instant Vietnamese / English passage translation |
+| `?` button in top bar | Open in-app Quick Guide & toggle Pin / Trigger modes |
+| `Esc` | Close open lookup window |
+
+---
+
+## 🛠️ Build from Source
 
 ### Prerequisites
 - **Node.js 20+** & **npm 10+**
 
-### 1. Install & Fetch Bee's Grammar Dictionary
+### 1. Clone, Install & Fetch Bee's Grammar Dictionary
 ```bash
 git clone https://github.com/MareTNight/EpubReader_EnchancedVersion.git
 cd EpubReader_EnchancedVersion
 npm install
 npm run download-dict    # Downloads Bee's Ultimate Grammar Dictionary (~35 MB)
 ```
-*(The 219k JMdict/Tatoeba/JLPT/Pitch/KANJIDIC2 offline bundle is already included in `resources/dictionaries/vocab-bundle.json.gz`.)*
+*(The offline 219k JMdict/Tatoeba/Pitch/KANJIDIC2 bundle and 6.5k KanjiVG/Hán Việt bundle are already included under `resources/dictionaries/`.)*
 
 ### 2. Run in Development / Run Tests
 ```bash
 npm run dev       # Launch Vite + Electron desktop app in dev mode
 npm test          # Run Vitest suite
-npm run build     # Build frontend + Electron TypeScript
+npm run build     # Compile React frontend + Electron TypeScript
 ```
 
 ### 3. Package Windows 1-Click Setup & Portable `.exe`
 ```bash
-npm run dist:setup  # Fast: builds 1-click NSIS installer only
+npm run dist:setup  # Fast: builds 1-click NSIS Setup installer + win-unpacked
 npm run dist:win    # Full: builds NSIS Setup + Portable + win-unpacked
-# Outputs:
-# - release/Ttsu-Grammar-Reader-Setup-1.3.0.exe
-# - release/Ttsu-Grammar-Reader-Portable-1.3.0.exe
-# - release/win-unpacked/Ttsu Grammar Reader.exe
 ```
 
 ---
 
-## License & Third-Party Notices
+## 📄 License & Third-Party Notices
 
 - Source code is licensed under the **[MIT License](LICENSE)**.
-- Third-party dictionaries, linguistic datasets, and Live2D Cubism sample assets are subject to their respective licenses — see **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** for full details.
+- Third-party dictionaries, KanjiVG stroke data (CC BY-SA 3.0), Unicode Unihan data, and Live2D Cubism sample assets are subject to their respective licenses — see **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)**.

@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
+  HelpCircle,
   Highlighter,
   Languages,
   List,
@@ -117,6 +118,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   const [totalPages, setTotalPages] = useState(1);
   const [readCharsInBook, setReadCharsInBook] = useState(0);
   const [tocOpen, setTocOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const isVi = settings.language === 'vi';
 
   const [sidebarZoom, setSidebarZoom] = useState<number>(() => {
     try {
@@ -901,6 +904,15 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             {settings.theme === 'dark' ? <Moon size={16} /> : <Sun size={16} />}
           </button>
 
+          <button
+            type="button"
+            className={`icon-btn ${guideOpen ? 'active' : ''}`}
+            onClick={() => setGuideOpen((v) => !v)}
+            title={isVi ? 'Hướng dẫn & Phím tắt' : 'Guide & Shortcuts'}
+          >
+            <HelpCircle size={16} />
+          </button>
+
           <button type="button" className="icon-btn" onClick={onOpenSettings} title={t('settings')}>
             <Settings size={16} />
           </button>
@@ -916,6 +928,80 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
           </button>
         </div>
       </header>
+
+      {guideOpen && (
+        <div className="reader-guide-backdrop" onClick={() => setGuideOpen(false)}>
+          <div className="reader-guide-popover" onClick={(e) => e.stopPropagation()}>
+            <div className="reader-guide-head">
+              <strong>{isVi ? 'Hướng dẫn & Phím tắt' : 'Reader Guide & Shortcuts'}</strong>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setGuideOpen(false)}
+                aria-label="Close"
+              >
+                <X size={15} />
+              </button>
+            </div>
+            <div className="reader-guide-list">
+              <div className="reader-guide-row">
+                <kbd>{lookupTriggerMode === 'click' ? 'Shift + Click' : 'Shift + Hover'}</kbd>
+                <span>
+                  {isVi
+                    ? 'Tra từ vựng & tự cập nhật trong cửa sổ ghim cố định'
+                    : 'Lookup word in-place inside pinned popup'}
+                </span>
+              </div>
+              <div className="reader-guide-row">
+                <kbd>✍️ Viết / Kanji</kbd>
+                <span>
+                  {isVi
+                    ? 'Xem hoạt ảnh thứ tự nét, tập viết, Hán Việt & Kanji dễ nhầm'
+                    : 'Stroke-order animation, trace pad, Hán Việt & confusable Kanji'}
+                </span>
+              </div>
+              <div className="reader-guide-row">
+                <kbd>Ctrl + Scroll</kbd>
+                <span>
+                  {isVi
+                    ? 'Phóng to / thu nhỏ vùng đọc hoặc bảng tra bên phải'
+                    : 'Zoom reader text or right analysis sidebar'}
+                </span>
+              </div>
+              <div className="reader-guide-row">
+                <kbd>← / →</kbd>
+                <span>{isVi ? 'Chuyển trang trước / sau (hoặc lăn chuột)' : 'Turn pages (or mouse wheel)'}</span>
+              </div>
+              <div className="reader-guide-row">
+                <kbd>{isVi ? 'Bôi đen chữ' : 'Select Text'}</kbd>
+                <span>{isVi ? 'Dịch nhanh cả đoạn sang Tiếng Việt / Tiếng Anh' : 'Translate highlighted passage (VI / EN)'}</span>
+              </div>
+              <div className="reader-guide-row">
+                <kbd>Esc</kbd>
+                <span>{isVi ? 'Đóng cửa sổ tra từ đang mở' : 'Close open lookup window'}</span>
+              </div>
+            </div>
+            <div className="reader-guide-toggles">
+              <button type="button" className="btn btn-subtle btn-sm" onClick={toggleLookupTriggerMode}>
+                {isVi ? 'Kích hoạt:' : 'Trigger:'}{' '}
+                <strong>{lookupTriggerMode === 'click' ? 'Shift + Click' : 'Shift + Hover'}</strong>
+              </button>
+              <button type="button" className="btn btn-subtle btn-sm" onClick={togglePopupPinned}>
+                {isVi ? 'Vị trí bảng tra:' : 'Window:'}{' '}
+                <strong>
+                  {popupPinned
+                    ? isVi
+                      ? '📌 Ghim cố định'
+                      : '📌 Pinned'
+                    : isVi
+                      ? '🪟 Nổi theo chữ'
+                      : '🪟 Floating'}
+                </strong>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Split Workspace */}
       <div className="reader-workspace">
@@ -1017,11 +1103,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
               </div>
 
               <footer className="reader-footer">
-                <div className="footer-hint-left" title={t('shiftHoverHint')}>
-                  {settings.shiftHoverLookup
-                    ? `${lookupTriggerMode === 'click' ? 'Shift + Click' : 'Shift + Hover'} = Vocab (${popupPinned ? 'Ghim' : 'Nổi'}) • Ctrl + Scroll = Zoom`
-                    : currentChapter?.title}
-                </div>
+                <div className="footer-hint-left" />
 
                 <div className="footer-slider-wrap">
                   <button type="button" className="icon-btn" onClick={goPrevPage} title={t('prevPage')}>

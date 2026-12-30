@@ -262,7 +262,12 @@ const GRAMMAR_TEMPLATES: GrammarTemplate[] = [
       return {
         ansJp: ans,
         ansKana: `${te.kana}はいけない`,
-        distractors: [`${w.word}はいけない`, `${masu.jp}てはいけない`, `${nai.jp}はいけない`],
+        distractors: [
+          `${w.word}はいけない`,
+          `${masu.jp}てはいけない`,
+          `${nai.jp}はいけない`,
+          `${conjugateVerb(w, 'ta').jp}はいけない`,
+        ],
         stepVi: `${te.noteVi}, sau đó ghép + はいけない → ${ans}`,
         stepEn: `Use te-form (${te.jp}) + はいけない → ${ans}`,
         sampleJp: `ここで${ans}。`,
@@ -863,10 +868,23 @@ export function buildConjugationDrillPool(
     const id = `conj-${tpl.key}-${w.word}-${idx}`;
     if (qs.some((q) => q.grammarKey === tpl.key && q.baseWord === w.word)) continue;
 
-    // Deduplicate distractors cleanly
-    const cleanDistractors = Array.from(
-      new Set(built.distractors.filter((d) => d && d !== built.ansJp))
-    ).slice(0, 3);
+    // Deduplicate distractors cleanly and guarantee 3 distinct learner-trap choices
+    const distSet = new Set(built.distractors.filter((d) => d && d !== built.ansJp));
+    if (distSet.size < 3) {
+      const fallbacks = [
+        `${w.word}${tpl.headword}`,
+        `${w.word}の${tpl.headword}`,
+        `${w.word}な${tpl.headword}`,
+        `${w.word}だ${tpl.headword}`,
+        `${w.word}て${tpl.headword}`,
+        `${w.word}た${tpl.headword}`,
+      ];
+      for (const fb of fallbacks) {
+        if (distSet.size >= 3) break;
+        if (fb && fb !== built.ansJp) distSet.add(fb);
+      }
+    }
+    const cleanDistractors = Array.from(distSet).slice(0, 3);
 
     qs.push({
       id,
