@@ -4,20 +4,20 @@ import {
   BookA,
   Camera,
   Check,
+  ChevronDown,
   Clipboard,
   Clock,
   Download,
   Edit3,
   ExternalLink,
-  Filter,
   FolderOpen,
   Gamepad2,
   Languages,
   Link2,
   Loader2,
+  Maximize2,
   Merge,
   Minimize2,
-  Maximize2,
   Pause,
   Pin,
   PinOff,
@@ -25,6 +25,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Unplug,
@@ -114,9 +115,9 @@ const DEFAULT_VN_CFG: VnTexthookerSettings = {
 };
 
 const SAMPLE_VN_LINES = [
-  '「放課後の図書館って、こんなに静かなんだな……」',
+  '「放課後の古い図書館って、こんなに静かなんだな……」',
   '窓の外では強い雨が降り続いているにもかかわらず、彼女の声だけは不思議とはっきり聞こえた。',
-  '諦めるわけにはいかない。今日のうちに真相を突き止めることにした。',
+  '「約束を破るわけにはいかない。今日のうちに真相を突き止めることにしたの。」',
 ];
 
 function formatDuration(totalSec: number): string {
@@ -130,7 +131,16 @@ function formatDuration(totalSec: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function createEmptySession(name = 'Visual Novel Session'): VnSessionRecord {
+function formatClockTime(ts: number): string {
+  try {
+    const d = new Date(ts);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  } catch {
+    return '';
+  }
+}
+
+function createEmptySession(name = 'Visual Novel'): VnSessionRecord {
   const now = Date.now();
   return {
     id: `vn-${now}-${Math.random().toString(36).slice(2, 7)}`,
@@ -188,7 +198,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
   const [editingDraft, setEditingDraft] = useState('');
   const [manualInput, setManualInput] = useState('');
-  const [editingGameName, setEditingGameName] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
 
   // Ruby Furigana cache per line id
   const [furiganaMap, setFuriganaMap] = useState<Record<string, string>>({});
@@ -214,19 +224,30 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
   const [installNotice, setInstallNotice] = useState<string | null>(null);
   const [hookCodeInput, setHookCodeInput] = useState('');
 
-  // ---------------- Drawers, Overlay & Sidebar ----------------
-  const [connectDrawerOpen, setConnectDrawerOpen] = useState(false);
-  const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
-  const [sessionsMenuOpen, setSessionsMenuOpen] = useState(false);
+  // ---------------- Unified Popovers, Overlay & Resizable Sidebar ----------------
+  const [openMenu, setOpenMenu] = useState<'none' | 'game' | 'connect' | 'options'>('none');
+  const [connectTab, setConnectTab] = useState<'direct' | 'websocket' | 'clipboard'>('direct');
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
   const [miniOverlay, setMiniOverlay] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [sidebarTab, setSidebarTab] = useState<'grammar' | 'vocab' | 'translate'>('grammar');
+  const [sidebarResizing, setSidebarResizing] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() =>
+    Math.max(320, Math.min(640, settings.sidebarWidth || 430))
+  );
+  const [sidebarZoom, setSidebarZoom] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('ttsu_sidebar_zoom_v1'));
+      if (Number.isFinite(saved) && saved >= 0.8 && saved <= 1.6) return saved;
+    } catch {
+      // ignore
+    }
+    return 1.0;
+  });
 
   // New Regex rule draft
   const [newRulePattern, setNewRulePattern] = useState('');
   const [newRuleReplace, setNewRuleReplace] = useState('');
-  const [newRuleLabel, setNewRuleLabel] = useState('');
 
   // ---------------- Grammar / Vocab / Translation Analysis ----------------
   const [analysis, setAnalysis] = useState<PageAnalysisResult | null>(null);
@@ -258,6 +279,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
   const lastScannedSliceRef = useRef('');
 
   const streamWrapRef = useRef<HTMLDivElement | null>(null);
+  const sidebarContainerRef = useRef<HTMLDivElement | null>(null);
   const activeSessionRef = useRef<VnSessionRecord>(activeSession);
   activeSessionRef.current = activeSession;
   const vnCfgRef = useRef<VnTexthookerSettings>(vnCfg);
@@ -282,7 +304,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
           });
         })
         .catch(() => {});
-    }, 650);
+    }, 600);
   }, []);
 
   // Load saved VN sessions, Textractor status & running status on mount
@@ -292,10 +314,17 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
       .vnGetSessions()
       .then((list) => {
         if (cancelled) return;
-        setSessions(list);
-        if (list.length > 0) {
-          setActiveSession(list[0]);
-          const last = list[0].lines[list[0].lines.length - 1];
+        // Clean up any accidental stale empty-lines timer from earlier version
+        const normalized = list.map((s) =>
+          s.lines.length === 0 && s.totalChars === 0 && s.elapsedSeconds > 0
+            ? { ...s, elapsedSeconds: 0 }
+            : s
+        );
+        setSessions(normalized);
+        if (normalized.length > 0) {
+          setActiveSession(normalized[0]);
+          setRenameDraft(normalized[0].gameName);
+          const last = normalized[0].lines[normalized[0].lines.length - 1];
           if (last) setSelectedLineId(last.id);
         }
       })
@@ -347,7 +376,6 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
       if (!cleaned) return;
 
       const now = Date.now();
-      // Atomic dedup guard against simultaneous dual-source bursts (e.g., WS + Clipboard)
       if (
         cfg.deduplicateConsecutive &&
         cleaned === lastIngestedRef.current.text &&
@@ -377,8 +405,11 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
           return prev;
         }
         const nextLines = [...prev.lines, newLine].slice(-600);
-        const nextName =
-          prev.gameName === 'Visual Novel Session' && gameHint ? gameHint : prev.gameName;
+        const isGenericName =
+          prev.gameName === 'Visual Novel' ||
+          prev.gameName === 'Visual Novel Session' ||
+          prev.gameName === 'Sample Visual Novel';
+        const nextName = isGenericName && gameHint ? gameHint : prev.gameName;
         const updated: VnSessionRecord = {
           ...prev,
           gameName: nextName,
@@ -553,6 +584,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
   // ---------------- Active Reading Timer + AFK Auto-Pause ----------------
   useEffect(() => {
     const id = window.setInterval(() => {
+      // Never count reading time on an empty log
       if (!timerRunning || activeSessionRef.current.lines.length === 0) return;
       const idleSec = (Date.now() - lastActivityRef.current) / 1000;
       const afkLimit = Math.max(15, vnCfgRef.current.afkTimeoutSec || 60);
@@ -561,6 +593,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
         return;
       }
       setActiveSession((prev) => {
+        if (prev.lines.length === 0) return prev;
         const next = { ...prev, elapsedSeconds: prev.elapsedSeconds + 1 };
         if (next.elapsedSeconds % 15 === 0) {
           persistSessionDebounced(next);
@@ -571,7 +604,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
     return () => window.clearInterval(id);
   }, [timerRunning, persistSessionDebounced]);
 
-  // ---------------- Live Kuromoji Furigana Generation for Visible Recent Lines ----------------
+  // ---------------- Live Kuromoji Furigana Generation ----------------
   useEffect(() => {
     if (!vnCfg.showFurigana || !vocabReady) return;
     const recent = activeSession.lines.slice(-30);
@@ -647,6 +680,47 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
       });
   }, [analyzedTexts, dictReady, vocabReady]);
 
+  // ---------------- Sidebar Drag Resize & Ctrl+Scroll Zoom ----------------
+  const startSidebarResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    setSidebarResizing(true);
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+    const onMove = (ev: MouseEvent) => {
+      const next = Math.max(320, Math.min(680, startW + (startX - ev.clientX)));
+      setSidebarWidth(next);
+    };
+    const onUp = (ev: MouseEvent) => {
+      setSidebarResizing(false);
+      const finalW = Math.max(320, Math.min(680, startW + (startX - ev.clientX)));
+      onUpdateSettings({ sidebarWidth: finalW });
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  useEffect(() => {
+    const el = sidebarContainerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      setSidebarZoom((prev) => {
+        const next = Math.max(0.8, Math.min(1.6, Number((prev + (e.deltaY < 0 ? 0.06 : -0.06)).toFixed(2))));
+        try {
+          localStorage.setItem('ttsu_sidebar_zoom_v1', String(next));
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [sidebarOpen, miniOverlay]);
+
   // ---------------- Lookup Scanning on VN Dialogue Lines ----------------
   const performVnLookupAt = useCallback(
     (clientX: number, clientY: number, lineText: string, force: boolean) => {
@@ -683,7 +757,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
 
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.toString().trim().length >= 2) {
-      return; // User highlighted a range manually
+      return;
     }
 
     if (vnCfg.clickLookupMode === 'click' || e.shiftKey) {
@@ -701,17 +775,21 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
     performVnLookupAt(e.clientX, e.clientY, line.text, false);
   };
 
-  // Close lookup on Escape
+  // Close lookup or menus on Escape
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setHoverPopup(null);
-        lastScannedSliceRef.current = '';
+        if (openMenu !== 'none') {
+          setOpenMenu('none');
+        } else {
+          setHoverPopup(null);
+          lastScannedSliceRef.current = '';
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [openMenu]);
 
   // ---------------- Mining (with optional automatic VN Window Screenshot!) ----------------
   const mineWithOptionalScreenshot = useCallback(
@@ -845,6 +923,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
         ...prev,
         totalChars: Math.max(0, prev.totalChars - removedChars),
         totalLines: Math.max(0, prev.totalLines - 1),
+        elapsedSeconds: nextLines.length === 0 ? 0 : prev.elapsedSeconds,
         lines: nextLines,
       };
       persistSessionDebounced(updated);
@@ -920,10 +999,11 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
     }
   }, []);
 
-  const handleOpenConnectDrawer = () => {
-    const next = !connectDrawerOpen;
-    setConnectDrawerOpen(next);
-    if (next) {
+  const openConnectMenu = (tab?: 'direct' | 'websocket' | 'clipboard') => {
+    if (tab) setConnectTab(tab);
+    const willOpen = openMenu !== 'connect' || Boolean(tab);
+    setOpenMenu(willOpen ? 'connect' : 'none');
+    if (willOpen) {
       refreshWindows();
       window.desktopApi
         .vnDetectTextractor(vnCfg.textractorDir || undefined)
@@ -939,7 +1019,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
       if (det.found) {
         updateVnCfg({ textractorDir: det.rootDir });
         setInstallNotice(
-          isVi ? `Đã chọn thư mục Textractor: ${det.rootDir}` : `Selected Textractor folder: ${det.rootDir}`
+          isVi ? `✓ Đã chọn Textractor: ${det.rootDir}` : `✓ Selected Textractor: ${det.rootDir}`
         );
       }
     }
@@ -954,8 +1034,8 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
     if (res.ok) {
       setInstallNotice(
         isVi
-          ? `✓ Đã cài plugin WebSocket (${res.installed.join(', ')}) và thêm vào SavedExtensions.txt!`
-          : `✓ Installed WebSocket plugin (${res.installed.join(', ')}) and updated SavedExtensions.txt!`
+          ? `✓ Đã cài plugin WebSocket (${res.installed.join(', ')}) vào Textractor!`
+          : `✓ Installed WebSocket plugin (${res.installed.join(', ')}) into Textractor!`
       );
     } else {
       setInstallNotice(res.error || 'Installation failed');
@@ -967,7 +1047,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
     if (!rootDir) {
       setInstallNotice(
         isVi
-          ? 'Hãy chọn thư mục Textractor trước (chứa x86/ và x64/).'
+          ? 'Hãy bấm "Chọn thư mục" Textractor trước (chứa x86/ và x64/).'
           : 'Please pick your Textractor folder first (containing x86/ and x64/).'
       );
       return;
@@ -982,16 +1062,21 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
     if (res.ok) {
       setInstallNotice(
         isVi
-          ? `✓ Đã gắn vào「${winInfo.windowTitle}」(${winInfo.arch}). Hãy click 1 câu thoại trong game để hiện luồng text!`
-          : `✓ Attached to "${winInfo.windowTitle}" (${winInfo.arch}). Click a line in the game to populate threads!`
+          ? `✓ Đã gắn vào「${winInfo.windowTitle}」(${winInfo.arch}). Hãy chuyển sang game và bấm qua 1–2 câu thoại!`
+          : `✓ Attached to "${winInfo.windowTitle}" (${winInfo.arch}). Advance 1–2 lines in the game!`
       );
       setActiveSession((prev) => {
-        if (prev.lines.length === 0 && prev.gameName === 'Visual Novel Session') {
+        const isGeneric =
+          prev.gameName === 'Visual Novel' ||
+          prev.gameName === 'Visual Novel Session' ||
+          prev.gameName === 'Sample Visual Novel';
+        if (prev.lines.length === 0 && isGeneric) {
           const updated = {
             ...prev,
             gameName: winInfo.windowTitle.slice(0, 48),
             exeName: winInfo.processName,
           };
+          setRenameDraft(updated.gameName);
           persistSessionDebounced(updated);
           return updated;
         }
@@ -1021,11 +1106,28 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
     });
   };
 
+  const handleClearCurrentLog = () => {
+    lastIngestedRef.current = { text: '', at: 0 };
+    setActiveSession((prev) => {
+      const cleared: VnSessionRecord = {
+        ...prev,
+        lines: [],
+        totalChars: 0,
+        totalLines: 0,
+        elapsedSeconds: 0,
+      };
+      persistSessionDebounced(cleared);
+      return cleared;
+    });
+    setSelectedLineId(null);
+    setIsAfkPaused(false);
+  };
+
   const handleAddRegexRule = () => {
     if (!newRulePattern.trim()) return;
     const rule: VnRegexRule = {
       id: `rx-${Date.now()}`,
-      label: newRuleLabel.trim() || newRulePattern.trim(),
+      label: newRulePattern.trim(),
       pattern: newRulePattern.trim(),
       replacement: newRuleReplace,
       flags: 'g',
@@ -1034,12 +1136,49 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
     updateVnCfg({ regexRules: [...vnCfg.regexRules, rule] });
     setNewRulePattern('');
     setNewRuleReplace('');
-    setNewRuleLabel('');
   };
 
-  // ---------------- Derived Stats & Filtered Lines ----------------
+  // ---------------- Derived Connection Status & Stats ----------------
+  const connectionSummary = useMemo(() => {
+    const wsPort = vnCfg.wsPrimaryUrl.split(':').pop() || '6677';
+    if (cliStatus.attached) {
+      return {
+        tone: 'live' as const,
+        label: `${cliStatus.processName || 'VN'} (${cliStatus.arch || 'x86'})`,
+      };
+    }
+    if (wsPrimaryState === 'connected') {
+      return {
+        tone: 'live' as const,
+        label: isVi ? `WS ${wsPort} • Đang nhận` : `WS ${wsPort} • Live`,
+      };
+    }
+    if (wsSecondaryState === 'connected') {
+      return {
+        tone: 'live' as const,
+        label: isVi ? 'WS Phụ • Đang nhận' : 'WS 2 • Live',
+      };
+    }
+    if (cliStatus.clipboardWatching) {
+      return {
+        tone: 'live' as const,
+        label: isVi ? 'Clipboard • Đang nghe' : 'Clipboard • Live',
+      };
+    }
+    if (wsEnabled) {
+      return {
+        tone: 'wait' as const,
+        label: isVi ? `Kết nối VN (Chờ WS ${wsPort})` : `Connect VN (WS ${wsPort}…)`,
+      };
+    }
+    return {
+      tone: 'idle' as const,
+      label: isVi ? 'Kết nối Visual Novel' : 'Connect Visual Novel',
+    };
+  }, [cliStatus, wsPrimaryState, wsSecondaryState, wsEnabled, vnCfg.wsPrimaryUrl, isVi]);
+
   const charsPerHour = useMemo(() => {
-    if (activeSession.elapsedSeconds < 10) return 0;
+    if (activeSession.elapsedSeconds < 10 || activeSession.totalChars === 0) return 0;
     return Math.round((activeSession.totalChars / activeSession.elapsedSeconds) * 3600);
   }, [activeSession.totalChars, activeSession.elapsedSeconds]);
 
@@ -1053,7 +1192,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
             (l.translationEn || '').toLowerCase().includes(q)
         )
       : activeSession.lines;
-    return miniOverlay ? list.slice(-4) : list;
+    return miniOverlay ? list.slice(-3) : list;
   }, [activeSession.lines, logSearch, miniOverlay]);
 
   const cycleLookupMode = () => {
@@ -1086,253 +1225,122 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
     }
   };
 
+  const gameThreads = useMemo(
+    () => cliThreads.filter((t) => !t.isSystem),
+    [cliThreads]
+  );
+
   return (
     <div className={`vn-studio-shell ${miniOverlay ? 'vn-mini-overlay' : ''}`}>
-      {/* ==================== TOP HEADER BAR ==================== */}
+      {/* ==================== CLEAN SINGLE-ROW TOPBAR ==================== */}
       <header className="vn-topbar">
+        {/* Left: Back + Unified VN Game / Log Switcher */}
         <div className="vn-topbar-left">
           <button
             type="button"
-            className="btn btn-ghost btn-sm"
+            className="icon-btn vn-back-btn"
             onClick={() => {
               window.desktopApi.setAlwaysOnTop(false).catch(() => {});
               onBack();
             }}
+            title={isVi ? 'Quay lại Thư viện' : 'Back to Library'}
           >
-            <ArrowLeft size={16} />
-            {!miniOverlay && <span>{isVi ? 'Thư viện' : 'Library'}</span>}
+            <ArrowLeft size={17} />
           </button>
 
-          <div className="vn-brand-pill">
-            <Gamepad2 size={16} />
-            {editingGameName ? (
-              <input
-                className="vn-game-name-input"
-                value={activeSession.gameName}
-                autoFocus
-                onChange={(e) =>
-                  setActiveSession((prev) => ({ ...prev, gameName: e.target.value }))
-                }
-                onBlur={() => {
-                  setEditingGameName(false);
-                  persistSessionDebounced(activeSessionRef.current);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    setEditingGameName(false);
-                    persistSessionDebounced(activeSessionRef.current);
-                  }
-                }}
-              />
-            ) : (
-              <button
-                type="button"
-                className="vn-game-name-btn"
-                onClick={() => setEditingGameName(true)}
-                title={isVi ? 'Bấm để đổi tên game / phiên' : 'Click to rename VN session'}
-              >
-                <span>{activeSession.gameName}</span>
-                <Edit3 size={12} />
-              </button>
-            )}
-          </div>
-
-          {!miniOverlay && (
-            <div className="vn-session-picker-wrap">
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => setSessionsMenuOpen((v) => !v)}
-              >
-                <span>
-                  {isVi ? 'Phiên' : 'Sessions'} ({Math.max(1, sessions.length)})
-                </span>
-              </button>
-              {sessionsMenuOpen && (
-                <div className="vn-dropdown-menu" onClick={(e) => e.stopPropagation()}>
-                  <div className="vn-dropdown-head">
-                    <strong>{isVi ? 'Lịch sử phiên Visual Novel' : 'VN Reading Sessions'}</strong>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-xs"
-                      onClick={() => {
-                        const fresh = createEmptySession();
-                        setActiveSession(fresh);
-                        setSelectedLineId(null);
-                        setSessionsMenuOpen(false);
-                      }}
-                    >
-                      <Plus size={12} /> {isVi ? 'Phiên mới' : 'New'}
-                    </button>
-                  </div>
-                  <div className="vn-dropdown-list">
-                    {sessions.map((s) => (
-                      <div
-                        key={s.id}
-                        className={`vn-session-item ${s.id === activeSession.id ? 'active' : ''}`}
-                      >
-                        <button
-                          type="button"
-                          className="vn-session-select"
-                          onClick={() => {
-                            setActiveSession(s);
-                            setSelectedLineId(s.lines[s.lines.length - 1]?.id ?? null);
-                            setSessionsMenuOpen(false);
-                          }}
-                        >
-                          <span className="vn-session-name">{s.gameName}</span>
-                          <span className="vn-session-meta">
-                            {s.totalChars.toLocaleString()} {isVi ? 'ký tự' : 'chars'} •{' '}
-                            {formatDuration(s.elapsedSeconds)}
-                          </span>
-                        </button>
-                        {sessions.length > 1 && (
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title={isVi ? 'Xóa phiên' : 'Delete session'}
-                            onClick={() => {
-                              window.desktopApi.vnDeleteSession(s.id);
-                              setSessions((prev) => prev.filter((x) => x.id !== s.id));
-                              if (s.id === activeSession.id) {
-                                const next = sessions.find((x) => x.id !== s.id) || createEmptySession();
-                                setActiveSession(next);
-                              }
-                            }}
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Source Connection Pills + Controls */}
-        <div className="vn-topbar-right">
-          {/* Mode 2: WebSocket 6677 status pill */}
           <button
             type="button"
-            className={`vn-conn-pill ${
-              wsPrimaryState === 'connected'
-                ? 'is-live'
-                : wsPrimaryState === 'connecting'
-                  ? 'is-wait'
-                  : ''
-            }`}
-            onClick={() => setWsEnabled((v) => !v)}
-            title={
-              wsPrimaryState === 'connected'
-                ? `WebSocket Connected: ${vnCfg.wsPrimaryUrl}`
-                : `WebSocket (${vnCfg.wsPrimaryUrl}) — click to toggle`
-            }
-          >
-            {wsPrimaryState === 'connected' ? <Wifi size={14} /> : <WifiOff size={14} />}
-            <span>
-              WS {vnCfg.wsPrimaryUrl.split(':').pop() || '6677'}
-              {wsPrimaryState === 'connected' ? ' ●' : wsEnabled ? ' …' : ''}
-            </span>
-          </button>
-
-          {/* Mode 1: Direct Game Hooker (TextractorCLI) */}
-          <button
-            type="button"
-            className={`vn-conn-pill ${cliStatus.attached ? 'is-live' : ''} ${
-              connectDrawerOpen ? 'active' : ''
-            }`}
-            onClick={handleOpenConnectDrawer}
+            className={`vn-game-switcher ${openMenu === 'game' ? 'active' : ''}`}
+            onClick={() => {
+              setRenameDraft(activeSession.gameName);
+              setOpenMenu((cur) => (cur === 'game' ? 'none' : 'game'));
+            }}
             title={
               isVi
-                ? 'Kết nối trực tiếp tiến trình Visual Novel & cài Textractor WebSocket'
-                : 'Attach directly to a running Visual Novel & Textractor setup'
+                ? 'Sổ nhật ký từng game VN — bấm để đổi tên, chuyển game, xuất .txt hoặc tạo mới'
+                : 'VN Game Logs — rename, switch games, export .txt or start new log'
             }
           >
-            <Link2 size={14} />
-            <span>
-              {cliStatus.attached
-                ? `${cliStatus.processName || 'VN'} ●`
-                : isVi
-                  ? 'Kết nối Game'
-                  : 'Connect VN'}
-            </span>
+            <Gamepad2 size={15} className="vn-game-icon" />
+            <span className="vn-game-label">{activeSession.gameName}</span>
+            {sessions.length > 1 && <span className="vn-game-badge">{sessions.length}</span>}
+            <ChevronDown size={14} className="vn-caret" />
           </button>
+        </div>
 
-          {/* Mode 3: Native Clipboard Watcher */}
+        {/* Center: Single Unified Live Connection Hub Pill */}
+        <div className="vn-topbar-center">
           <button
             type="button"
-            className={`vn-conn-pill ${cliStatus.clipboardWatching ? 'is-live' : ''}`}
-            onClick={handleToggleClipboard}
-            title={isVi ? 'Bắt chữ từ Clipboard hệ thống (OCR / Copy)' : 'Watch OS Clipboard for Japanese text'}
+            className={`vn-hub-pill tone-${connectionSummary.tone} ${
+              openMenu === 'connect' ? 'active' : ''
+            }`}
+            onClick={() => openConnectMenu()}
+            title={
+              isVi
+                ? 'Mở bảng kết nối Visual Novel (Gắn trực tiếp Game / WebSocket 6677 / Clipboard)'
+                : 'Open Visual Novel Connection Hub (Direct Hook / WebSocket 6677 / Clipboard)'
+            }
           >
-            <Clipboard size={14} />
-            {!miniOverlay && <span>Clipboard</span>}
+            <span className={`vn-live-dot tone-${connectionSummary.tone}`} />
+            <span>{connectionSummary.label}</span>
+            <ChevronDown size={13} className="vn-caret" />
           </button>
+        </div>
 
+        {/* Right: Essential Reading Controls + Options + Overlay + Sidebar */}
+        <div className="vn-topbar-right">
           {!miniOverlay && (
             <>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={cycleLookupMode}
-                title={isVi ? 'Chế độ kích hoạt tra từ' : 'Word lookup trigger mode'}
-              >
-                <span>
+              <div className="vn-seg-group" role="group">
+                <button
+                  type="button"
+                  className={`vn-seg-btn ${vnCfg.showFurigana ? 'active' : ''}`}
+                  onClick={() => updateVnCfg({ showFurigana: !vnCfg.showFurigana })}
+                  title={isVi ? 'Bật/tắt Furigana trên câu thoại VN' : 'Toggle live Ruby Furigana'}
+                >
+                  ふりがな
+                </button>
+                <button
+                  type="button"
+                  className={`vn-seg-btn ${vnCfg.autoTranslateNewLine ? 'active' : ''}`}
+                  onClick={() =>
+                    updateVnCfg({ autoTranslateNewLine: !vnCfg.autoTranslateNewLine })
+                  }
+                  title={isVi ? 'Tự động dịch câu thoại mới nhất' : 'Auto-translate newest VN line'}
+                >
+                  <Languages size={13} />
+                  <span>{isVi ? 'Tự dịch' : 'Auto-Tr'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="vn-seg-btn"
+                  onClick={cycleLookupMode}
+                  title={
+                    isVi
+                      ? 'Cách tra từ: 1-Click / Shift+Click / Shift+Hover (bấm để đổi)'
+                      : 'Lookup trigger: 1-Click / Shift+Click / Shift+Hover'
+                  }
+                >
                   {vnCfg.clickLookupMode === 'click'
                     ? '👆 1-Click'
                     : vnCfg.clickLookupMode === 'shift-click'
                       ? 'Shift+Click'
                       : 'Shift+Hover'}
-                </span>
-              </button>
+                </button>
+              </div>
 
               <button
                 type="button"
-                className={`btn btn-ghost btn-sm ${vnCfg.showFurigana ? 'active' : ''}`}
-                onClick={() => updateVnCfg({ showFurigana: !vnCfg.showFurigana })}
-                title="Kuromoji Ruby Furigana"
-              >
-                <span>ふりがな</span>
-              </button>
-
-              <button
-                type="button"
-                className={`btn btn-ghost btn-sm ${vnCfg.autoTranslateNewLine ? 'active' : ''}`}
-                onClick={() =>
-                  updateVnCfg({ autoTranslateNewLine: !vnCfg.autoTranslateNewLine })
-                }
-                title={isVi ? 'Tự động dịch câu thoại mới nhất' : 'Auto-translate each new VN line'}
-              >
-                <Languages size={14} />
-                <span>{isVi ? 'Tự dịch' : 'Auto-Tr'}</span>
-              </button>
-
-              <button
-                type="button"
-                className={`btn btn-ghost btn-sm ${vnCfg.captureScreenshotOnAnki ? 'active' : ''}`}
-                onClick={() =>
-                  updateVnCfg({ captureScreenshotOnAnki: !vnCfg.captureScreenshotOnAnki })
-                }
+                className={`icon-btn ${openMenu === 'options' ? 'active' : ''}`}
+                onClick={() => setOpenMenu((cur) => (cur === 'options' ? 'none' : 'options'))}
                 title={
                   isVi
-                    ? 'Tự chụp ảnh cửa sổ Visual Novel đính kèm khi bấm + Anki (thay ShareX)'
-                    : 'Auto-attach VN window screenshot when mining to Anki'
+                    ? 'Tùy chỉnh hiển thị, lọc lặp thoại, Regex & chụp ảnh Anki'
+                    : 'Display, Text Cleaners, Regex & Anki Screenshot Options'
                 }
               >
-                <Camera size={14} />
-                <span>Anki</span>
-              </button>
-
-              <button
-                type="button"
-                className={`icon-btn ${filterDrawerOpen ? 'active' : ''}`}
-                onClick={() => setFilterDrawerOpen((v) => !v)}
-                title={isVi ? 'Bộ lọc lặp chữ, Regex & Cài đặt WebSocket' : 'Cleaning filters, Regex & WS settings'}
-              >
-                <Filter size={16} />
+                <SlidersHorizontal size={16} />
               </button>
             </>
           )}
@@ -1341,7 +1349,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
             type="button"
             className={`icon-btn ${alwaysOnTop ? 'active' : ''}`}
             onClick={handleToggleAlwaysOnTop}
-            title={isVi ? 'Ghim cửa sổ nổi lên trên game (Always-on-Top)' : 'Pin window Always-on-Top over game'}
+            title={isVi ? 'Ghim nổi cửa sổ lên trên game (Always-on-Top)' : 'Pin Always-on-Top'}
           >
             {alwaysOnTop ? <Pin size={16} /> : <PinOff size={16} />}
           </button>
@@ -1352,11 +1360,16 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
             onClick={() => {
               const next = !miniOverlay;
               setMiniOverlay(next);
+              setOpenMenu('none');
               if (next && !alwaysOnTop) {
                 window.desktopApi.setAlwaysOnTop(true).then(setAlwaysOnTop).catch(() => {});
               }
             }}
-            title={isVi ? 'Chế độ Mini-Overlay gọn nhẹ cho 1 màn hình' : 'Compact Mini-Overlay mode'}
+            title={
+              isVi
+                ? 'Chế độ Mini-Overlay gọn nhẹ cho người chơi 1 màn hình'
+                : 'Compact Mini-Overlay mode'
+            }
           >
             {miniOverlay ? <Maximize2 size={16} /> : <Minimize2 size={16} />}
           </button>
@@ -1364,7 +1377,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
           {!miniOverlay && (
             <button
               type="button"
-              className={`btn btn-ghost btn-sm ${sidebarOpen ? 'active' : ''}`}
+              className={`vn-analysis-toggle ${sidebarOpen ? 'active' : ''}`}
               onClick={() => setSidebarOpen((v) => !v)}
             >
               <Sparkles size={14} />
@@ -1374,557 +1387,825 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
         </div>
       </header>
 
-      {/* ==================== STATS & EXSTATIC TIMER BAR ==================== */}
-      <div className="vn-stats-bar">
-        <div className="vn-stats-left">
-          <div className="vn-stat-chip">
-            <strong>{activeSession.totalChars.toLocaleString()}</strong>
-            <span>{isVi ? 'ký tự' : 'chars'}</span>
-          </div>
-          <div className="vn-stat-chip">
-            <strong>{activeSession.totalLines.toLocaleString()}</strong>
-            <span>{isVi ? 'câu' : 'lines'}</span>
-          </div>
+      {/* ==================== WHISPER-QUIET STATS & SEARCH BAR ==================== */}
+      <div className="vn-telemetry-bar">
+        <div className="vn-telemetry-left">
+          <span className="vn-metric">
+            <strong>{activeSession.totalChars.toLocaleString()}</strong>{' '}
+            {isVi ? 'ký tự' : 'chars'}
+          </span>
+          <span className="vn-sep">·</span>
+          <span className="vn-metric">
+            <strong>{activeSession.totalLines.toLocaleString()}</strong>{' '}
+            {isVi ? 'câu' : 'lines'}
+          </span>
+          <span className="vn-sep">·</span>
           <button
             type="button"
-            className={`vn-stat-chip vn-timer-chip ${isAfkPaused ? 'is-afk' : timerRunning ? 'is-run' : ''}`}
+            className={`vn-timer-inline ${isAfkPaused ? 'is-afk' : timerRunning && activeSession.lines.length > 0 ? 'is-run' : ''}`}
             onClick={() => {
               lastActivityRef.current = Date.now();
               setIsAfkPaused(false);
               setTimerRunning((v) => !v);
             }}
-            title={isVi ? 'Bấm để Tạm dừng / Tiếp tục đồng hồ đọc' : 'Toggle reading timer'}
+            title={isVi ? 'Bấm để Tạm dừng / Tiếp tục đồng hồ đọc' : 'Pause / Resume reading timer'}
           >
-            {timerRunning && !isAfkPaused ? <Pause size={12} /> : <Play size={12} />}
-            <Clock size={12} />
+            {timerRunning && !isAfkPaused && activeSession.lines.length > 0 ? (
+              <Pause size={11} />
+            ) : (
+              <Play size={11} />
+            )}
+            <Clock size={11} />
             <strong>{formatDuration(activeSession.elapsedSeconds)}</strong>
-            {isAfkPaused && <span className="vn-afk-badge">AFK</span>}
+            {isAfkPaused && <span className="vn-afk-pill">AFK</span>}
           </button>
-          <div className="vn-stat-chip">
-            <strong>{charsPerHour.toLocaleString()}</strong>
-            <span>{isVi ? 'ký tự/giờ' : 'chars/hr'}</span>
-          </div>
+          {charsPerHour > 0 && (
+            <>
+              <span className="vn-sep">·</span>
+              <span className="vn-metric vn-speed-metric">
+                <strong>{charsPerHour.toLocaleString()}</strong> {isVi ? 'ký tự/giờ' : 'chars/hr'}
+              </span>
+            </>
+          )}
+          {vnCfg.captureScreenshotOnAnki && (
+            <span
+              className="vn-anki-cam-badge"
+              title={isVi ? 'Đang bật tự chụp ảnh game khi + Anki' : 'Auto VN screenshot on + Anki'}
+            >
+              <Camera size={11} /> Anki
+            </span>
+          )}
         </div>
 
         {!miniOverlay && (
-          <div className="vn-stats-right">
-            <div className="vn-search-box">
+          <div className="vn-telemetry-right">
+            <div className="vn-search-pill">
               <Search size={13} />
               <input
                 value={logSearch}
                 onChange={(e) => setLogSearch(e.target.value)}
-                placeholder={isVi ? 'Tìm trong log thoại...' : 'Search VN log...'}
+                placeholder={isVi ? 'Tìm câu thoại...' : 'Search log...'}
               />
               {logSearch && (
-                <button type="button" className="icon-btn" onClick={() => setLogSearch('')}>
+                <button type="button" className="vn-micro-clear" onClick={() => setLogSearch('')}>
                   <X size={12} />
                 </button>
               )}
             </div>
 
-            <div className="vn-font-step">
+            <div className="vn-font-stepper" title={isVi ? 'Cỡ chữ (hoặc Ctrl + Lăn chuột)' : 'Font size (or Ctrl + Scroll)'}>
               <button
                 type="button"
-                className="btn btn-ghost btn-xs"
                 onClick={() => updateVnCfg({ fontSize: Math.max(14, vnCfg.fontSize - 1) })}
               >
                 A-
               </button>
-              <span>{vnCfg.fontSize}px</span>
+              <span>{vnCfg.fontSize}</span>
               <button
                 type="button"
-                className="btn btn-ghost btn-xs"
                 onClick={() => updateVnCfg({ fontSize: Math.min(40, vnCfg.fontSize + 1) })}
               >
                 A+
               </button>
             </div>
-
-            <button
-              type="button"
-              className={`btn btn-ghost btn-xs ${autoScroll ? 'active' : ''}`}
-              onClick={() => setAutoScroll((v) => !v)}
-            >
-              {isVi ? 'Tự cuộn' : 'Auto-scroll'}
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-ghost btn-xs"
-              onClick={handleExportTxt}
-              disabled={activeSession.lines.length === 0}
-              title={isVi ? 'Xuất toàn bộ log thoại ra file .txt' : 'Export session log (.txt)'}
-            >
-              <Download size={13} /> .txt
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-ghost btn-xs"
-              onClick={() => {
-                setActiveSession((prev) => {
-                  const cleared = { ...prev, lines: [], totalChars: 0, totalLines: 0, elapsedSeconds: 0 };
-                  persistSessionDebounced(cleared);
-                  return cleared;
-                });
-                setSelectedLineId(null);
-              }}
-              disabled={activeSession.lines.length === 0}
-              title={isVi ? 'Xóa log phiên hiện tại' : 'Clear current session log'}
-            >
-              <Trash2 size={13} />
-            </button>
           </div>
         )}
       </div>
 
-      {/* ==================== DIRECT VN HOOKER & TEXTRACTOR DRAWER ==================== */}
-      {connectDrawerOpen && (
-        <div className="vn-drawer-panel">
-          <div className="vn-drawer-head">
-            <div className="vn-drawer-title">
-              <Link2 size={16} />
-              <strong>
-                {isVi
-                  ? 'Kết nối trực tiếp Visual Novel (TextractorCLI) & Cài đặt WebSocket'
-                  : 'Direct Visual Novel Hooker (TextractorCLI) & WebSocket Setup'}
-              </strong>
-            </div>
-            <button type="button" className="icon-btn" onClick={() => setConnectDrawerOpen(false)}>
-              <X size={16} />
-            </button>
-          </div>
-
-          {/* Textractor Folder & 1-Click WebSocket DLL Installer */}
-          <div className="vn-textractor-row">
-            <div className="vn-tr-status">
-              <span className={`vn-dot ${textractorInfo?.found ? 'ok' : 'warn'}`} />
-              <div>
-                <strong>
-                  {textractorInfo?.found
-                    ? `Textractor: ${textractorInfo.rootDir}`
-                    : isVi
-                      ? 'Chưa tìm thấy thư mục Textractor trên máy'
-                      : 'Textractor directory not detected yet'}
-                </strong>
-                <div className="vn-tr-sub">
-                  {textractorInfo?.found ? (
-                    <>
-                      <span>CLI x86: {textractorInfo.hasX86Cli ? '✓' : '✗'}</span>
-                      <span>• CLI x64: {textractorInfo.hasX64Cli ? '✓' : '✗'}</span>
-                      <span>
-                        • WebSocket DLL:{' '}
-                        {textractorInfo.hasX86WsPlugin || textractorInfo.hasX64WsPlugin ? '✓ Sẵn sàng' : 'Chưa cài'}
-                      </span>
-                    </>
-                  ) : (
-                    <span>
-                      {isVi
-                        ? 'Chọn thư mục giải nén Textractor (có x86/ và x64/) hoặc chỉ dùng chế độ WebSocket / Clipboard.'
-                        : 'Select your extracted Textractor folder (x86/ & x64/), or use WebSocket / Clipboard directly.'}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="vn-tr-actions">
-              <button type="button" className="btn btn-subtle btn-xs" onClick={handlePickTextractorDir}>
-                <FolderOpen size={13} /> {isVi ? 'Chọn thư mục' : 'Pick Folder'}
-              </button>
-              {textractorInfo?.found && (
-                <>
-                  <button type="button" className="btn btn-primary btn-xs" onClick={handleInstallWsPlugin}>
-                    <Wrench size={13} />{' '}
-                    {isVi ? 'Cài plugin WebSocket (1-Click)' : 'Install WebSocket DLL'}
-                  </button>
-                  {textractorInfo.hasX86Gui && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-xs"
-                      onClick={() =>
-                        window.desktopApi.vnLaunchTextractor({ rootDir: textractorInfo.rootDir, arch: 'x86' })
-                      }
-                    >
-                      <ExternalLink size={12} /> GUI x86
-                    </button>
-                  )}
-                  {textractorInfo.hasX64Gui && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-xs"
-                      onClick={() =>
-                        window.desktopApi.vnLaunchTextractor({ rootDir: textractorInfo.rootDir, arch: 'x64' })
-                      }
-                    >
-                      <ExternalLink size={12} /> GUI x64
-                    </button>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-
-          {installNotice && <div className="vn-notice-bar">{installNotice}</div>}
-
-          <div className="vn-hook-grid">
-            {/* Left: Running Game Windows Picker */}
-            <div className="vn-hook-col">
-              <div className="vn-hook-col-head">
-                <strong>{isVi ? '1. Chọn cửa sổ Visual Novel đang chạy' : '1. Pick Running Visual Novel'}</strong>
-                <div className="vn-hook-col-actions">
-                  {cliStatus.attached && (
-                    <button
-                      type="button"
-                      className="btn btn-danger btn-xs"
-                      onClick={() => window.desktopApi.vnDetachProcess()}
-                    >
-                      <Unplug size={12} /> {isVi ? 'Ngắt game' : 'Detach'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    onClick={refreshWindows}
-                    disabled={loadingWindows}
-                  >
-                    <RefreshCw size={12} className={loadingWindows ? 'spin' : ''} />{' '}
-                    {isVi ? 'Quét lại' : 'Refresh'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="vn-window-list">
-                {loadingWindows ? (
-                  <div className="vn-empty-mini">
-                    <Loader2 size={15} className="spin" /> {isVi ? 'Đang quét tiến trình Windows...' : 'Scanning windows...'}
-                  </div>
-                ) : runningWindows.length === 0 ? (
-                  <div className="vn-empty-mini">
+      {/* ==================== BACKDROP & POPOVERS (CLICK OUTSIDE TO CLOSE) ==================== */}
+      {openMenu !== 'none' && (
+        <div className="vn-popover-backdrop" onClick={() => setOpenMenu('none')}>
+          {/* 1. UNIFIED GAME / LOG SWITCHER POPOVER */}
+          {openMenu === 'game' && (
+            <div
+              className="vn-popover-card vn-game-popover"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="vn-pop-header">
+                <div>
+                  <strong>{isVi ? 'Sổ nhật ký từng game VN' : 'Visual Novel Game Logs'}</strong>
+                  <p className="vn-pop-desc">
                     {isVi
-                      ? 'Chưa thấy cửa sổ nào. Hãy mở Visual Novel rồi bấm Quét lại.'
-                      : 'No windows found. Launch your Visual Novel and click Refresh.'}
-                  </div>
-                ) : (
-                  runningWindows.map((w) => {
-                    const isCurrent = cliStatus.attached && cliStatus.pid === w.pid;
-                    return (
-                      <div key={w.pid} className={`vn-window-row ${isCurrent ? 'attached' : ''}`}>
-                        <div className="vn-window-meta">
-                          <div className="vn-window-title" title={w.windowTitle}>
-                            {w.windowTitle}
-                          </div>
-                          <div className="vn-window-sub">
-                            <span>{w.processName}.exe</span>
-                            <span>• PID {w.pid}</span>
-                            <span className="vn-arch-badge">{w.arch}</span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className={`btn btn-xs ${isCurrent ? 'btn-subtle' : 'btn-primary'}`}
-                          onClick={() => handleAttachWindow(w)}
-                        >
-                          {isCurrent ? (
-                            <>
-                              <Check size={12} /> {isVi ? 'Đang gắn' : 'Attached'}
-                            </>
-                          ) : isVi ? (
-                            'Attach'
-                          ) : (
-                            'Attach'
-                          )}
-                        </button>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* Right: Live Hook Thread Picker + Custom Hook Code */}
-            <div className="vn-hook-col">
-              <div className="vn-hook-col-head">
-                <strong>
-                  {isVi ? '2. Chọn luồng thoại tiếng Nhật (Thread)' : '2. Pick Japanese Dialogue Thread'}
-                </strong>
-                <span className="vn-thread-count">
-                  {cliThreads.filter((t) => !t.isSystem).length} {isVi ? 'luồng' : 'threads'}
-                </span>
+                      ? 'Mỗi bộ Visual Novel lưu riêng lịch sử câu thoại, số ký tự và thời gian đọc.'
+                      : 'Each Visual Novel keeps its own dialogue history, character count & reading timer.'}
+                  </p>
+                </div>
+                <button type="button" className="icon-btn" onClick={() => setOpenMenu('none')}>
+                  <X size={15} />
+                </button>
               </div>
 
-              <div className="vn-thread-list">
-                {cliThreads.filter((t) => !t.isSystem).length === 0 ? (
-                  <div className="vn-empty-mini">
-                    {cliStatus.attached
-                      ? isVi
-                        ? 'Đã gắn game! Hãy bấm qua 1–2 câu thoại trong Visual Novel để luồng text xuất hiện ở đây.'
-                        : 'Attached! Advance 1–2 lines in your Visual Novel to see text threads here.'
-                      : isVi
-                        ? 'Chọn game bên trái và bấm Attach — hoặc dùng Textractor + WebSocket 6677 (tự chảy thẳng vào đây!).'
-                        : 'Attach a game on the left — or use Textractor WebSocket 6677.'}
-                  </div>
-                ) : (
-                  cliThreads
-                    .filter((t) => !t.isSystem)
-                    .map((th) => {
-                      const active = cliStatus.selectedThreadKey === th.threadKey;
-                      return (
-                        <button
-                          key={th.threadKey}
-                          type="button"
-                          className={`vn-thread-row ${active ? 'active' : ''}`}
-                          onClick={() => window.desktopApi.vnSelectThread(th.threadKey)}
-                        >
-                          <div className="vn-thread-top">
-                            <span className="vn-thread-name">
-                              {active && '✓ '}
-                              {th.name}
-                            </span>
-                            <span className="vn-thread-score">
-                              JP {th.score}% • {th.lineCount} ln
-                            </span>
-                          </div>
-                          <div className="vn-thread-preview" lang="ja">
-                            {th.latestText.slice(0, 90)}
-                          </div>
-                        </button>
-                      );
-                    })
-                )}
-              </div>
-
-              {/* Custom Hook Code injector */}
-              <div className="vn-hookcode-bar">
+              {/* Rename Active Game */}
+              <div className="vn-rename-row">
                 <input
-                  value={hookCodeInput}
-                  onChange={(e) => setHookCodeInput(e.target.value)}
-                  placeholder={
-                    isVi
-                      ? 'Nhập Hook Code tùy chọn (vd: HS-4@401234)...'
-                      : 'Optional Hook Code (e.g. HS-4@401234)...'
-                  }
-                  disabled={!cliStatus.attached}
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  placeholder={isVi ? 'Đặt tên bộ Visual Novel...' : 'Name this Visual Novel...'}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && renameDraft.trim()) {
+                      setActiveSession((prev) => {
+                        const updated = { ...prev, gameName: renameDraft.trim() };
+                        persistSessionDebounced(updated);
+                        return updated;
+                      });
+                    }
+                  }}
                 />
                 <button
                   type="button"
                   className="btn btn-subtle btn-xs"
-                  disabled={!cliStatus.attached || !hookCodeInput.trim()}
-                  onClick={async () => {
-                    const r = await window.desktopApi.vnInjectHookCode(hookCodeInput);
-                    if (r.ok) {
-                      setInstallNotice(isVi ? `Đã bơm Hook Code: ${hookCodeInput}` : `Injected: ${hookCodeInput}`);
-                      setHookCodeInput('');
-                    } else {
-                      setInstallNotice(r.error || 'Failed to inject hook code');
-                    }
+                  onClick={() => {
+                    if (!renameDraft.trim()) return;
+                    setActiveSession((prev) => {
+                      const updated = { ...prev, gameName: renameDraft.trim() };
+                      persistSessionDebounced(updated);
+                      return updated;
+                    });
                   }}
                 >
-                  {isVi ? 'Bơm Hook' : 'Inject'}
+                  <Check size={13} /> {isVi ? 'Lưu tên' : 'Save'}
                 </button>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
 
-      {/* ==================== TEXT CLEANING, REGEX & WS SETTINGS DRAWER ==================== */}
-      {filterDrawerOpen && (
-        <div className="vn-drawer-panel vn-filter-drawer">
-          <div className="vn-drawer-head">
-            <div className="vn-drawer-title">
-              <Filter size={16} />
-              <strong>
-                {isVi ? 'Bộ lọc làm sạch thoại VN, Regex & Cổng WebSocket' : 'VN Text Cleaner, Regex & WebSocket'}
-              </strong>
-            </div>
-            <button type="button" className="icon-btn" onClick={() => setFilterDrawerOpen(false)}>
-              <X size={16} />
-            </button>
-          </div>
-
-          <div className="vn-filter-grid">
-            <div className="vn-filter-block">
-              <h4>{isVi ? 'Kết nối WebSocket & AFK' : 'WebSocket URLs & AFK Timer'}</h4>
-              <label className="vn-field-row">
-                <span>Primary WS (textractor_websocket)</span>
-                <input
-                  value={vnCfg.wsPrimaryUrl}
-                  onChange={(e) => updateVnCfg({ wsPrimaryUrl: e.target.value })}
-                  placeholder="ws://127.0.0.1:6677"
-                />
-              </label>
-              <label className="vn-field-row">
-                <span className="vn-check-inline">
-                  <input
-                    type="checkbox"
-                    checked={vnCfg.wsSecondaryEnabled}
-                    onChange={(e) => updateVnCfg({ wsSecondaryEnabled: e.target.checked })}
-                  />
-                  Secondary WS (TextractorSender / Agent)
-                  {wsSecondaryState === 'connected' && <em className="vn-live-tag"> ● Live</em>}
-                </span>
-                <input
-                  value={vnCfg.wsSecondaryUrl}
-                  onChange={(e) => updateVnCfg({ wsSecondaryUrl: e.target.value })}
-                  placeholder="ws://127.0.0.1:9001"
-                  disabled={!vnCfg.wsSecondaryEnabled}
-                />
-              </label>
-              <label className="vn-field-row">
-                <span>{isVi ? 'Tự tạm dừng AFK sau (giây)' : 'AFK Auto-Pause after (seconds)'}</span>
-                <input
-                  type="number"
-                  min={15}
-                  max={600}
-                  value={vnCfg.afkTimeoutSec}
-                  onChange={(e) =>
-                    updateVnCfg({ afkTimeoutSec: Math.max(15, Number(e.target.value) || 60) })
-                  }
-                />
-              </label>
-            </div>
-
-            <div className="vn-filter-block">
-              <h4>{isVi ? 'Lọc rác thoại tự động' : 'Automatic Text Cleaners'}</h4>
-              <label className="vn-check-row">
-                <input
-                  type="checkbox"
-                  checked={vnCfg.removeRepeatedPhrases}
-                  onChange={(e) => updateVnCfg({ removeRepeatedPhrases: e.target.checked })}
-                />
-                <span>{isVi ? 'Xóa cụm câu bị lặp đôi (VD: おはよう。おはよう。)' : 'Remove repeated phrases'}</span>
-              </label>
-              <label className="vn-check-row">
-                <input
-                  type="checkbox"
-                  checked={vnCfg.removeRepeatedChars}
-                  onChange={(e) => updateVnCfg({ removeRepeatedChars: e.target.checked })}
-                />
-                <span>{isVi ? 'Xóa ký tự lặp từ engine lỗi (VD: ここんんににちちはは)' : 'Remove repeated characters'}</span>
-              </label>
-              <label className="vn-check-row">
-                <input
-                  type="checkbox"
-                  checked={vnCfg.deduplicateConsecutive}
-                  onChange={(e) => updateVnCfg({ deduplicateConsecutive: e.target.checked })}
-                />
-                <span>{isVi ? 'Chống lặp 2 câu giống hệt nhau liên tiếp' : 'Skip identical consecutive lines'}</span>
-              </label>
-              <label className="vn-check-row">
-                <input
-                  type="checkbox"
-                  checked={vnCfg.requireJapanese}
-                  onChange={(e) => updateVnCfg({ requireJapanese: e.target.checked })}
-                />
-                <span>{isVi ? 'Chỉ nhận dòng có ký tự tiếng Nhật' : 'Require Japanese characters'}</span>
-              </label>
-              <label className="vn-check-row">
-                <input
-                  type="checkbox"
-                  checked={vnCfg.stripWhitespace}
-                  onChange={(e) => updateVnCfg({ stripWhitespace: e.target.checked })}
-                />
-                <span>{isVi ? 'Xóa khoảng trắng thừa giữa chữ Nhật' : 'Strip internal whitespace'}</span>
-              </label>
-            </div>
-
-            <div className="vn-filter-block">
-              <h4>{isVi ? 'Regex Replacer tùy chỉnh' : 'Custom Regex Replacer'}</h4>
-              <div className="vn-regex-add">
-                <input
-                  value={newRulePattern}
-                  onChange={(e) => setNewRulePattern(e.target.value)}
-                  placeholder="Regex (vd: 《[^》]+》)"
-                />
-                <input
-                  value={newRuleReplace}
-                  onChange={(e) => setNewRuleReplace(e.target.value)}
-                  placeholder={isVi ? 'Thay bằng (để trống = xóa)' : 'Replace with'}
-                />
-                <button type="button" className="btn btn-primary btn-xs" onClick={handleAddRegexRule}>
-                  <Plus size={12} /> {isVi ? 'Thêm' : 'Add'}
-                </button>
-              </div>
-              <div className="vn-regex-presets">
+              {/* Quick Session Actions */}
+              <div className="vn-pop-actions">
                 <button
                   type="button"
-                  className="btn btn-ghost btn-xs"
-                  onClick={() =>
-                    updateVnCfg({
-                      regexRules: [
-                        ...vnCfg.regexRules,
-                        {
-                          id: `rx-${Date.now()}`,
-                          label: 'Strip 《ruby》',
-                          pattern: '《[^》]+》',
-                          replacement: '',
-                          flags: 'g',
-                          enabled: true,
-                        },
-                      ],
-                    })
-                  }
+                  className="btn btn-primary btn-xs"
+                  onClick={() => {
+                    const fresh = createEmptySession();
+                    setActiveSession(fresh);
+                    setRenameDraft(fresh.gameName);
+                    setSelectedLineId(null);
+                    setOpenMenu('none');
+                  }}
                 >
-                  + {isVi ? 'Xóa 《ruby》' : 'Strip 《ruby》'}
+                  <Plus size={13} /> {isVi ? 'Tạo sổ game mới' : 'New Game Log'}
                 </button>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-xs"
-                  onClick={() =>
-                    updateVnCfg({
-                      regexRules: [
-                        ...vnCfg.regexRules,
-                        {
-                          id: `rx-${Date.now()}`,
-                          label: 'Strip [tags]',
-                          pattern: '\\[[^\\]]+\\]',
-                          replacement: '',
-                          flags: 'g',
-                          enabled: true,
-                        },
-                      ],
-                    })
-                  }
+                  className="btn btn-subtle btn-xs"
+                  onClick={handleExportTxt}
+                  disabled={activeSession.lines.length === 0}
                 >
-                  + {isVi ? 'Xóa [tag]' : 'Strip [tags]'}
+                  <Download size={13} /> {isVi ? 'Xuất .txt' : 'Export .txt'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-xs"
+                  onClick={() => {
+                    handleClearCurrentLog();
+                    setOpenMenu('none');
+                  }}
+                  disabled={activeSession.lines.length === 0}
+                >
+                  <Trash2 size={13} /> {isVi ? 'Xóa log' : 'Clear'}
                 </button>
               </div>
-              {vnCfg.regexRules.length > 0 && (
-                <div className="vn-regex-list">
-                  {vnCfg.regexRules.map((r) => (
-                    <div key={r.id} className="vn-regex-item">
-                      <label className="vn-check-inline">
-                        <input
-                          type="checkbox"
-                          checked={r.enabled}
-                          onChange={() =>
-                            updateVnCfg({
-                              regexRules: vnCfg.regexRules.map((x) =>
-                                x.id === r.id ? { ...x, enabled: !x.enabled } : x
-                              ),
-                            })
-                          }
-                        />
-                        <code>/{r.pattern}/</code> → <code>"{r.replacement}"</code>
-                      </label>
+
+              {/* Saved Games List */}
+              <div className="vn-saved-list">
+                {(sessions.length > 0 ? sessions : [activeSession]).map((s) => {
+                  const isCurrent = s.id === activeSession.id;
+                  return (
+                    <div key={s.id} className={`vn-saved-row ${isCurrent ? 'active' : ''}`}>
                       <button
                         type="button"
-                        className="icon-btn"
-                        onClick={() =>
-                          updateVnCfg({
-                            regexRules: vnCfg.regexRules.filter((x) => x.id !== r.id),
-                          })
-                        }
+                        className="vn-saved-btn"
+                        onClick={() => {
+                          setActiveSession(s);
+                          setRenameDraft(s.gameName);
+                          setSelectedLineId(s.lines[s.lines.length - 1]?.id ?? null);
+                          setOpenMenu('none');
+                        }}
                       >
-                        <Trash2 size={12} />
+                        <span className="vn-saved-title">
+                          {isCurrent && <Check size={13} className="vn-accent-icon" />}
+                          {s.gameName}
+                        </span>
+                        <span className="vn-saved-meta">
+                          {s.totalChars.toLocaleString()} {isVi ? 'ký tự' : 'chars'} · {s.totalLines}{' '}
+                          {isVi ? 'câu' : 'lines'} · {formatDuration(s.elapsedSeconds)}
+                        </span>
+                      </button>
+                      {sessions.length > 1 && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          title={isVi ? 'Xóa sổ game này' : 'Delete this game log'}
+                          onClick={() => {
+                            window.desktopApi.vnDeleteSession(s.id);
+                            const remaining = sessions.filter((x) => x.id !== s.id);
+                            setSessions(remaining);
+                            if (isCurrent) {
+                              const next = remaining[0] || createEmptySession();
+                              setActiveSession(next);
+                              setRenameDraft(next.gameName);
+                            }
+                          }}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 2. UNIFIED CONNECTION HUB POPOVER (3 CLEAN TABS) */}
+          {openMenu === 'connect' && (
+            <div
+              className="vn-popover-card vn-connect-popover"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="vn-pop-header">
+                <div className="vn-connect-tabs">
+                  <button
+                    type="button"
+                    className={`vn-ctab ${connectTab === 'direct' ? 'active' : ''}`}
+                    onClick={() => setConnectTab('direct')}
+                  >
+                    <Link2 size={14} />
+                    <span>{isVi ? 'Gắn trực tiếp Game' : 'Direct Game Hook'}</span>
+                    {cliStatus.attached && <span className="vn-live-dot tone-live" />}
+                  </button>
+                  <button
+                    type="button"
+                    className={`vn-ctab ${connectTab === 'websocket' ? 'active' : ''}`}
+                    onClick={() => setConnectTab('websocket')}
+                  >
+                    <Wifi size={14} />
+                    <span>WebSocket 6677</span>
+                    {wsPrimaryState === 'connected' && <span className="vn-live-dot tone-live" />}
+                  </button>
+                  <button
+                    type="button"
+                    className={`vn-ctab ${connectTab === 'clipboard' ? 'active' : ''}`}
+                    onClick={() => setConnectTab('clipboard')}
+                  >
+                    <Clipboard size={14} />
+                    <span>Clipboard / OCR</span>
+                    {cliStatus.clipboardWatching && <span className="vn-live-dot tone-live" />}
+                  </button>
+                </div>
+                <button type="button" className="icon-btn" onClick={() => setOpenMenu('none')}>
+                  <X size={16} />
+                </button>
+              </div>
+
+              {installNotice && <div className="vn-notice-banner">{installNotice}</div>}
+
+              {/* TAB A: DIRECT TEXTRACTOR CLI HOOKER */}
+              {connectTab === 'direct' && (
+                <div className="vn-ctab-body">
+                  <div className="vn-tr-strip">
+                    <div className="vn-tr-info">
+                      <span className={`vn-live-dot ${textractorInfo?.found ? 'tone-live' : 'tone-wait'}`} />
+                      <div className="vn-tr-text">
+                        <strong>
+                          {textractorInfo?.found
+                            ? textractorInfo.rootDir
+                            : isVi
+                              ? 'Chưa chọn thư mục Textractor'
+                              : 'Textractor folder not set'}
+                        </strong>
+                        <span>
+                          {textractorInfo?.found
+                            ? `CLI x86 ${textractorInfo.hasX86Cli ? '✓' : '✗'} · CLI x64 ${textractorInfo.hasX64Cli ? '✓' : '✗'} · WebSocket DLL ${textractorInfo.hasX86WsPlugin || textractorInfo.hasX64WsPlugin ? '✓' : '✗'}`
+                            : isVi
+                              ? 'Chọn thư mục giải nén Textractor (có x86/ và x64/)'
+                              : 'Pick your extracted Textractor folder (x86/ & x64/)'}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="vn-tr-btns">
+                      <button
+                        type="button"
+                        className="btn btn-subtle btn-xs"
+                        onClick={handlePickTextractorDir}
+                      >
+                        <FolderOpen size={13} /> {isVi ? 'Chọn thư mục' : 'Folder'}
+                      </button>
+                      {textractorInfo?.hasX86Gui && (
+                        <button
+                          type="button"
+                          className="btn btn-subtle btn-xs"
+                          onClick={() =>
+                            window.desktopApi.vnLaunchTextractor({
+                              rootDir: textractorInfo.rootDir,
+                              arch: 'x86',
+                            })
+                          }
+                          title={isVi ? 'Mở Textractor GUI x86 (khi cần Search for hooks)' : 'Launch Textractor GUI x86'}
+                        >
+                          <ExternalLink size={12} /> GUI x86
+                        </button>
+                      )}
+                      {textractorInfo?.hasX64Gui && (
+                        <button
+                          type="button"
+                          className="btn btn-subtle btn-xs"
+                          onClick={() =>
+                            window.desktopApi.vnLaunchTextractor({
+                              rootDir: textractorInfo.rootDir,
+                              arch: 'x64',
+                            })
+                          }
+                          title={isVi ? 'Mở Textractor GUI x64' : 'Launch Textractor GUI x64'}
+                        >
+                          <ExternalLink size={12} /> GUI x64
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="vn-hook-columns">
+                    {/* Running Windows */}
+                    <div className="vn-hook-box">
+                      <div className="vn-hook-box-head">
+                        <span>{isVi ? '1. Chọn cửa sổ Visual Novel' : '1. Running Game Windows'}</span>
+                        <div className="vn-inline-btns">
+                          {cliStatus.attached && (
+                            <button
+                              type="button"
+                              className="btn btn-danger btn-xs"
+                              onClick={() => window.desktopApi.vnDetachProcess()}
+                            >
+                              <Unplug size={12} /> {isVi ? 'Ngắt' : 'Detach'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-subtle btn-xs"
+                            onClick={refreshWindows}
+                            disabled={loadingWindows}
+                          >
+                            <RefreshCw size={12} className={loadingWindows ? 'spin' : ''} />{' '}
+                            {isVi ? 'Quét' : 'Refresh'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="vn-scroll-box">
+                        {loadingWindows ? (
+                          <div className="vn-muted-center">
+                            <Loader2 size={14} className="spin" /> {isVi ? 'Đang quét...' : 'Scanning...'}
+                          </div>
+                        ) : runningWindows.length === 0 ? (
+                          <div className="vn-muted-center">
+                            {isVi
+                              ? 'Hãy mở Visual Novel rồi bấm Quét.'
+                              : 'Launch your Visual Novel and click Refresh.'}
+                          </div>
+                        ) : (
+                          runningWindows.map((w) => {
+                            const isCurrent = cliStatus.attached && cliStatus.pid === w.pid;
+                            return (
+                              <div key={w.pid} className={`vn-item-row ${isCurrent ? 'is-attached' : ''}`}>
+                                <div className="vn-item-text">
+                                  <div className="vn-item-title" title={w.windowTitle}>
+                                    {w.windowTitle}
+                                  </div>
+                                  <div className="vn-item-sub">
+                                    <span>{w.processName}.exe</span>
+                                    <span>· PID {w.pid}</span>
+                                    <span className="vn-arch-tag">{w.arch}</span>
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  className={`btn btn-xs ${isCurrent ? 'btn-subtle' : 'btn-primary'}`}
+                                  onClick={() => handleAttachWindow(w)}
+                                >
+                                  {isCurrent ? (
+                                    <>
+                                      <Check size={12} /> {isVi ? 'Đã gắn' : 'Attached'}
+                                    </>
+                                  ) : (
+                                    'Attach'
+                                  )}
+                                </button>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Dialogue Threads */}
+                    <div className="vn-hook-box">
+                      <div className="vn-hook-box-head">
+                        <span>{isVi ? '2. Chọn luồng thoại tiếng Nhật' : '2. Japanese Dialogue Thread'}</span>
+                        <span className="vn-count-tag">
+                          {gameThreads.length} {isVi ? 'luồng' : 'threads'}
+                        </span>
+                      </div>
+
+                      <div className="vn-scroll-box">
+                        {gameThreads.length === 0 ? (
+                          <div className="vn-muted-center">
+                            {cliStatus.attached
+                              ? isVi
+                                ? 'Đã gắn game! Quay sang game bấm qua 1–2 câu thoại. (Nếu game cần Search hooks, bấm GUI x86/x64 ở trên — thoại sẽ tự chạy qua WebSocket 6677!)'
+                                : 'Attached! Advance 1–2 lines in the game. (For engines needing Hook Search, click GUI x86/x64 above to stream via WS 6677!)'
+                              : isVi
+                                ? 'Chọn game bên trái và bấm Attach, hoặc dùng tab WebSocket 6677.'
+                                : 'Pick a game on the left and click Attach, or use the WebSocket 6677 tab.'}
+                          </div>
+                        ) : (
+                          gameThreads.map((th) => {
+                            const active = cliStatus.selectedThreadKey === th.threadKey;
+                            return (
+                              <button
+                                key={th.threadKey}
+                                type="button"
+                                className={`vn-thread-btn ${active ? 'active' : ''}`}
+                                onClick={() => {
+                                  window.desktopApi.vnSelectThread(th.threadKey);
+                                }}
+                              >
+                                <div className="vn-thread-meta">
+                                  <strong>
+                                    {active ? '✓ ' : ''}
+                                    {th.name}
+                                  </strong>
+                                  <span>
+                                    JP {th.score}% · {th.lineCount} ln
+                                  </span>
+                                </div>
+                                <div className="vn-thread-sample" lang="ja">
+                                  {th.latestText.slice(0, 88)}
+                                </div>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+
+                      <div className="vn-hookcode-row">
+                        <input
+                          value={hookCodeInput}
+                          onChange={(e) => setHookCodeInput(e.target.value)}
+                          placeholder={
+                            isVi
+                              ? 'Hook Code tùy chọn (vd: HS-4@401234)...'
+                              : 'Optional Hook Code (e.g. HS-4@401234)...'
+                          }
+                          disabled={!cliStatus.attached}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-subtle btn-xs"
+                          disabled={!cliStatus.attached || !hookCodeInput.trim()}
+                          onClick={async () => {
+                            const r = await window.desktopApi.vnInjectHookCode(hookCodeInput);
+                            if (r.ok) {
+                              setInstallNotice(
+                                isVi ? `✓ Đã bơm Hook Code: ${hookCodeInput}` : `✓ Injected: ${hookCodeInput}`
+                              );
+                              setHookCodeInput('');
+                            } else {
+                              setInstallNotice(r.error || 'Failed to inject hook code');
+                            }
+                          }}
+                        >
+                          {isVi ? 'Bơm' : 'Inject'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB B: WEBSOCKET 6677 / 9001 */}
+              {connectTab === 'websocket' && (
+                <div className="vn-ctab-body">
+                  <div className="vn-ws-card">
+                    <div className="vn-ws-card-head">
+                      <div>
+                        <strong>
+                          {isVi
+                            ? 'Lắng nghe WebSocket tự động (chuẩn learnjapanese.moe)'
+                            : 'Auto-Reconnect WebSocket Listener'}
+                        </strong>
+                        <p className="vn-pop-desc">
+                          {isVi
+                            ? 'Tương thích 100% với textractor_websocket (cổng 6677), LunaTranslator, Agent & TextractorSender (9001).'
+                            : 'Compatible with textractor_websocket (6677), LunaTranslator, Agent & TextractorSender (9001).'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${wsEnabled ? 'btn-primary' : 'btn-subtle'}`}
+                        onClick={() => setWsEnabled((v) => !v)}
+                      >
+                        {wsEnabled ? (
+                          <>
+                            <Wifi size={13} /> {isVi ? 'Đang bật' : 'Enabled'}
+                          </>
+                        ) : (
+                          <>
+                            <WifiOff size={13} /> {isVi ? 'Đang tắt' : 'Paused'}
+                          </>
+                        )}
                       </button>
                     </div>
-                  ))}
+
+                    <div className="vn-ws-inputs">
+                      <label className="vn-input-group">
+                        <span>
+                          Primary URL (textractor_websocket)
+                          {wsPrimaryState === 'connected' && <em className="vn-live-badge"> ● Connected</em>}
+                        </span>
+                        <input
+                          value={vnCfg.wsPrimaryUrl}
+                          onChange={(e) => updateVnCfg({ wsPrimaryUrl: e.target.value })}
+                          placeholder="ws://127.0.0.1:6677"
+                        />
+                      </label>
+
+                      <label className="vn-input-group">
+                        <span className="vn-inline-check">
+                          <input
+                            type="checkbox"
+                            checked={vnCfg.wsSecondaryEnabled}
+                            onChange={(e) => updateVnCfg({ wsSecondaryEnabled: e.target.checked })}
+                          />
+                          Secondary URL (TextractorSender / Agent)
+                          {wsSecondaryState === 'connected' && <em className="vn-live-badge"> ● Connected</em>}
+                        </span>
+                        <input
+                          value={vnCfg.wsSecondaryUrl}
+                          onChange={(e) => updateVnCfg({ wsSecondaryUrl: e.target.value })}
+                          placeholder="ws://127.0.0.1:9001"
+                          disabled={!vnCfg.wsSecondaryEnabled}
+                        />
+                      </label>
+                    </div>
+
+                    {textractorInfo?.found && (
+                      <div className="vn-ws-installer-row">
+                        <span>
+                          {isVi
+                            ? 'Cài sẵn 2 file plugin textractor_websocket (x86 & x64) vào Textractor chỉ với 1 bấm:'
+                            : 'One-click install bundled textractor_websocket DLLs into your Textractor folder:'}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-xs"
+                          onClick={handleInstallWsPlugin}
+                        >
+                          <Wrench size={13} /> {isVi ? 'Cài plugin WebSocket' : 'Install WebSocket DLL'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB C: CLIPBOARD / OCR */}
+              {connectTab === 'clipboard' && (
+                <div className="vn-ctab-body">
+                  <div className="vn-ws-card">
+                    <div className="vn-ws-card-head">
+                      <div>
+                        <strong>{isVi ? 'Theo dõi Clipboard hệ thống (Native Electron)' : 'OS Clipboard Watcher'}</strong>
+                        <p className="vn-pop-desc">
+                          {isVi
+                            ? 'Tự động bắt mọi câu tiếng Nhật được copy vào Clipboard — cực kỳ ổn định cho game khó hook hoặc công cụ OCR (OwOCR, YomiNinja, ShareX).'
+                            : 'Automatically captures copied Japanese text — ideal fallback for unhookable engines or OCR tools (OwOCR, YomiNinja).'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn btn-xs ${cliStatus.clipboardWatching ? 'btn-primary' : 'btn-subtle'}`}
+                        onClick={handleToggleClipboard}
+                      >
+                        <Clipboard size={13} />{' '}
+                        {cliStatus.clipboardWatching
+                          ? isVi
+                            ? 'Đang bật ●'
+                            : 'Watching ●'
+                          : isVi
+                            ? 'Bật Clipboard'
+                            : 'Start Watching'}
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
-          </div>
+          )}
+
+          {/* 3. VN DISPLAY, CLEANER, REGEX & ANKI OPTIONS POPOVER */}
+          {openMenu === 'options' && (
+            <div
+              className="vn-popover-card vn-options-popover"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="vn-pop-header">
+                <strong>{isVi ? 'Tùy chỉnh & Bộ lọc thoại VN' : 'VN Display & Text Cleaners'}</strong>
+                <button type="button" className="icon-btn" onClick={() => setOpenMenu('none')}>
+                  <X size={15} />
+                </button>
+              </div>
+
+              <div className="vn-opt-section">
+                <div className="vn-opt-slider-row">
+                  <span>{isVi ? 'Cỡ chữ thoại' : 'Dialogue Font Size'}</span>
+                  <div className="vn-slider-ctrl">
+                    <input
+                      type="range"
+                      min={14}
+                      max={40}
+                      value={vnCfg.fontSize}
+                      onChange={(e) => updateVnCfg({ fontSize: Number(e.target.value) })}
+                    />
+                    <strong>{vnCfg.fontSize}px</strong>
+                  </div>
+                </div>
+
+                <label className="vn-switch-row">
+                  <input
+                    type="checkbox"
+                    checked={vnCfg.captureScreenshotOnAnki}
+                    onChange={(e) => updateVnCfg({ captureScreenshotOnAnki: e.target.checked })}
+                  />
+                  <span>
+                    <Camera size={13} className="vn-inline-ic" />{' '}
+                    {isVi
+                      ? 'Tự chụp ảnh cửa sổ game VN đính kèm khi bấm + Anki'
+                      : 'Auto-capture VN window screenshot on + Anki'}
+                  </span>
+                </label>
+
+                <label className="vn-switch-row">
+                  <input
+                    type="checkbox"
+                    checked={autoScroll}
+                    onChange={(e) => setAutoScroll(e.target.checked)}
+                  />
+                  <span>{isVi ? 'Tự cuộn xuống câu thoại mới nhất' : 'Auto-scroll to newest line'}</span>
+                </label>
+
+                <div className="vn-opt-slider-row">
+                  <span>{isVi ? 'Tự dừng đồng hồ khi AFK (giây)' : 'AFK Auto-Pause (sec)'}</span>
+                  <input
+                    type="number"
+                    className="vn-num-input"
+                    min={15}
+                    max={600}
+                    value={vnCfg.afkTimeoutSec}
+                    onChange={(e) =>
+                      updateVnCfg({ afkTimeoutSec: Math.max(15, Number(e.target.value) || 60) })
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="vn-opt-section">
+                <div className="vn-opt-heading">{isVi ? 'Lọc rác thoại tự động' : 'Auto Text Cleaners'}</div>
+                <label className="vn-switch-row">
+                  <input
+                    type="checkbox"
+                    checked={vnCfg.removeRepeatedPhrases}
+                    onChange={(e) => updateVnCfg({ removeRepeatedPhrases: e.target.checked })}
+                  />
+                  <span>{isVi ? 'Xóa cụm câu bị lặp đôi (おはよう。おはよう。)' : 'Remove repeated phrases'}</span>
+                </label>
+                <label className="vn-switch-row">
+                  <input
+                    type="checkbox"
+                    checked={vnCfg.removeRepeatedChars}
+                    onChange={(e) => updateVnCfg({ removeRepeatedChars: e.target.checked })}
+                  />
+                  <span>{isVi ? 'Xóa ký tự lặp do engine lỗi (ここんんににちちはは)' : 'Remove repeated characters'}</span>
+                </label>
+                <label className="vn-switch-row">
+                  <input
+                    type="checkbox"
+                    checked={vnCfg.deduplicateConsecutive}
+                    onChange={(e) => updateVnCfg({ deduplicateConsecutive: e.target.checked })}
+                  />
+                  <span>{isVi ? 'Chống lặp 2 dòng giống hệt nhau liên tiếp' : 'Skip identical consecutive lines'}</span>
+                </label>
+                <label className="vn-switch-row">
+                  <input
+                    type="checkbox"
+                    checked={vnCfg.requireJapanese}
+                    onChange={(e) => updateVnCfg({ requireJapanese: e.target.checked })}
+                  />
+                  <span>{isVi ? 'Chỉ nhận dòng có ký tự tiếng Nhật' : 'Require Japanese characters'}</span>
+                </label>
+                <label className="vn-switch-row">
+                  <input
+                    type="checkbox"
+                    checked={vnCfg.stripWhitespace}
+                    onChange={(e) => updateVnCfg({ stripWhitespace: e.target.checked })}
+                  />
+                  <span>{isVi ? 'Xóa khoảng trắng thừa giữa chữ Nhật' : 'Strip extra spaces'}</span>
+                </label>
+              </div>
+
+              <div className="vn-opt-section">
+                <div className="vn-opt-heading">{isVi ? 'Regex lọc thoại tùy chỉnh' : 'Custom Regex Replacer'}</div>
+                <div className="vn-regex-inputs">
+                  <input
+                    value={newRulePattern}
+                    onChange={(e) => setNewRulePattern(e.target.value)}
+                    placeholder="Regex (vd: 《[^》]+》)"
+                  />
+                  <input
+                    value={newRuleReplace}
+                    onChange={(e) => setNewRuleReplace(e.target.value)}
+                    placeholder={isVi ? 'Thay bằng' : 'Replace'}
+                  />
+                  <button type="button" className="btn btn-primary btn-xs" onClick={handleAddRegexRule}>
+                    <Plus size={12} />
+                  </button>
+                </div>
+                <div className="vn-inline-btns">
+                  <button
+                    type="button"
+                    className="btn btn-subtle btn-xs"
+                    onClick={() =>
+                      updateVnCfg({
+                        regexRules: [
+                          ...vnCfg.regexRules,
+                          {
+                            id: `rx-${Date.now()}`,
+                            label: 'Strip 《ruby》',
+                            pattern: '《[^》]+》',
+                            replacement: '',
+                            flags: 'g',
+                            enabled: true,
+                          },
+                        ],
+                      })
+                    }
+                  >
+                    + {isVi ? 'Xóa 《ruby》' : 'Strip 《ruby》'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-subtle btn-xs"
+                    onClick={() =>
+                      updateVnCfg({
+                        regexRules: [
+                          ...vnCfg.regexRules,
+                          {
+                            id: `rx-${Date.now()}`,
+                            label: 'Strip [tags]',
+                            pattern: '\\[[^\\]]+\\]',
+                            replacement: '',
+                            flags: 'g',
+                            enabled: true,
+                          },
+                        ],
+                      })
+                    }
+                  >
+                    + {isVi ? 'Xóa [tag]' : 'Strip [tags]'}
+                  </button>
+                </div>
+                {vnCfg.regexRules.length > 0 && (
+                  <div className="vn-regex-items">
+                    {vnCfg.regexRules.map((r) => (
+                      <div key={r.id} className="vn-regex-row">
+                        <label className="vn-inline-check">
+                          <input
+                            type="checkbox"
+                            checked={r.enabled}
+                            onChange={() =>
+                              updateVnCfg({
+                                regexRules: vnCfg.regexRules.map((x) =>
+                                  x.id === r.id ? { ...x, enabled: !x.enabled } : x
+                                ),
+                              })
+                            }
+                          />
+                          <code>/{r.pattern}/</code> → <code>"{r.replacement}"</code>
+                        </label>
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          onClick={() =>
+                            updateVnCfg({
+                              regexRules: vnCfg.regexRules.filter((x) => x.id !== r.id),
+                            })
+                          }
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1934,70 +2215,66 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
         <section className="vn-stream-pane" onWheel={handleStreamWheel}>
           <div ref={streamWrapRef} className="vn-stream-scroll">
             {displayedLines.length === 0 ? (
-              <div className="vn-empty-hero">
-                <div className="vn-empty-icon">🎮</div>
-                <h2>
+              <div className="vn-zen-empty">
+                <div className="vn-zen-status">
+                  <span className={`vn-live-dot tone-${connectionSummary.tone}`} />
+                  <span>
+                    {wsPrimaryState === 'connected'
+                      ? isVi
+                        ? 'Đã kết nối WebSocket 6677 — hãy bấm thoại trong game!'
+                        : 'Connected to WebSocket 6677 — advance a line in your game!'
+                      : cliStatus.attached
+                        ? isVi
+                          ? `Đã gắn vào ${cliStatus.processName} — bấm qua 1–2 câu thoại trong game!`
+                          : `Attached to ${cliStatus.processName} — click a line in your game!`
+                        : isVi
+                          ? `Đang chờ thoại Visual Novel (${vnCfg.wsPrimaryUrl})`
+                          : `Listening for Visual Novel dialogue (${vnCfg.wsPrimaryUrl})`}
+                  </span>
+                </div>
+
+                <h2>{isVi ? 'Visual Novel Texthooker Studio' : 'Visual Novel Texthooker Studio'}</h2>
+                <p>
                   {isVi
-                    ? 'Sẵn sàng nhận thoại từ Visual Novel (Không cần trình duyệt!)'
-                    : 'Ready for Live Visual Novel Text (No Web Browser Needed!)'}
-                </h2>
-                <p className="vn-empty-sub">
-                  {isVi
-                    ? 'Mọi câu thoại chảy trực tiếp vào đây để tra 219k JMdict, xem thứ tự nét KanjiVG + Hán Việt, phân tích ngữ pháp Bunpro JLPT và đẩy thẳng vào Anki / FSRS-6.'
-                    : 'Dialogue streams directly here for instant 219k JMdict lookup, KanjiVG stroke order, Bunpro JLPT grammar breakdowns, and 1-click Anki / FSRS-6 mining.'}
+                    ? 'Đọc Visual Novel và tra 219k JMdict, thứ tự nét KanjiVG + Hán Việt, ngữ pháp Bunpro JLPT & mine thẻ Anki ngay tại đây — không cần trình duyệt web.'
+                    : 'Read Visual Novels with 1-Click 219k JMdict lookup, KanjiVG stroke order, Bunpro JLPT grammar analysis & Anki mining — completely browser-free.'}
                 </p>
 
-                <div className="vn-onboarding-cards">
-                  <div className="vn-ob-card">
-                    <strong>1. 🔌 WebSocket ({vnCfg.wsPrimaryUrl})</strong>
-                    <p>
-                      {wsPrimaryState === 'connected'
-                        ? isVi
-                          ? '🟢 Đã kết nối! Hãy click thoại trong game để hiện ngay.'
-                          : '🟢 Connected! Click dialogue in your VN to stream live.'
-                        : isVi
-                          ? 'App đang tự lắng nghe cổng 6677 (tương thích 100% textractor_websocket, LunaTranslator, Agent).'
-                          : 'Auto-listening on port 6677 (compatible with textractor_websocket, LunaTranslator, Agent).'}
-                    </p>
-                  </div>
-                  <div className="vn-ob-card">
-                    <strong>2. 🎯 {isVi ? 'Gắn thẳng vào game trong app' : 'Direct In-App Game Hook'}</strong>
-                    <p>
-                      {isVi
-                        ? 'Bấm "Kết nối Game" phía trên để chọn cửa sổ Visual Novel đang chạy qua TextractorCLI mà không cần mở cửa sổ ngoài.'
-                        : 'Click "Connect VN" above to attach directly to any running Visual Novel via TextractorCLI.'}
-                    </p>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-xs"
-                      onClick={handleOpenConnectDrawer}
-                    >
-                      <Link2 size={12} /> {isVi ? 'Mở chọn Game & Cài Plugin' : 'Open Game Picker'}
-                    </button>
-                  </div>
-                  <div className="vn-ob-card">
-                    <strong>3. 📋 {isVi ? 'Clipboard / OCR dự phòng' : 'Native Clipboard / OCR'}</strong>
-                    <p>
-                      {isVi
-                        ? 'Bật nút Clipboard phía trên để nhận thoại từ bất kỳ game khó hook hoặc phần mềm OCR (OwOCR / YomiNinja).'
-                        : 'Toggle Clipboard above to capture text from any game or OCR tool cleanly.'}
-                    </p>
-                    <button
-                      type="button"
-                      className="btn btn-subtle btn-xs"
-                      onClick={() => {
-                        for (const sample of SAMPLE_VN_LINES) {
-                          ingestIncomingLine(sample, 'manual', 'Sample Visual Novel');
-                        }
-                      }}
-                    >
-                      <Sparkles size={12} /> {isVi ? 'Chèn 3 câu VN mẫu để thử ngay' : 'Load 3 Sample VN Lines'}
-                    </button>
-                  </div>
+                <div className="vn-zen-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => openConnectMenu('direct')}
+                  >
+                    <Link2 size={15} /> {isVi ? 'Kết nối Visual Novel' : 'Connect Visual Novel'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-subtle"
+                    onClick={() => {
+                      for (const sample of SAMPLE_VN_LINES) {
+                        ingestIncomingLine(sample, 'manual', 'Sample Visual Novel');
+                      }
+                    }}
+                  >
+                    <Sparkles size={15} /> {isVi ? 'Thử 3 câu VN mẫu' : 'Try 3 Sample Lines'}
+                  </button>
+                </div>
+
+                <div className="vn-zen-methods">
+                  <button type="button" onClick={() => openConnectMenu('direct')}>
+                    🎯 TextractorCLI
+                  </button>
+                  <button type="button" onClick={() => openConnectMenu('websocket')}>
+                    🔌 WebSocket 6677
+                  </button>
+                  <button type="button" onClick={() => openConnectMenu('clipboard')}>
+                    📋 Clipboard / OCR
+                  </button>
                 </div>
               </div>
             ) : (
-              <div className="vn-lines-list">
+              <div className="vn-lines-feed">
                 {displayedLines.map((line, idx) => {
                   const isActive = activeLine?.id === line.id;
                   const isNewest = idx === displayedLines.length - 1;
@@ -2005,11 +2282,72 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
                   return (
                     <article
                       key={line.id}
-                      className={`vn-line-card ${isActive ? 'is-active' : ''} ${
+                      className={`vn-card ${isActive ? 'is-active' : ''} ${
                         isNewest ? 'is-newest' : ''
                       }`}
                       onClick={() => setSelectedLineId(line.id)}
                     >
+                      {/* Dedicated Zero-Overlap Header Strip (Index/Time Left, Subtle Hover Actions Right) */}
+                      {!miniOverlay && (
+                        <div className="vn-card-top" onClick={(e) => e.stopPropagation()}>
+                          <span className="vn-card-index">
+                            #{idx + 1}
+                            {line.timestamp ? ` · ${formatClockTime(line.timestamp)}` : ''}
+                          </span>
+                          <div className="vn-card-tools">
+                            <SpeakButton text={line.text} size={13} />
+                            <button
+                              type="button"
+                              className="vn-tool-btn"
+                              title={isVi ? 'Dịch câu này' : 'Translate line'}
+                              onClick={() => handleTranslateLineInline(line)}
+                            >
+                              <Languages size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              className="vn-tool-btn"
+                              title={isVi ? 'Phân tích ngữ pháp & từ vựng' : 'Analyze grammar & vocab'}
+                              onClick={() => {
+                                setSelectedLineId(line.id);
+                                setSidebarOpen(true);
+                              }}
+                            >
+                              <Sparkles size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              className="vn-tool-btn"
+                              title={isVi ? 'Sửa text' : 'Edit text'}
+                              onClick={() => {
+                                setEditingLineId(line.id);
+                                setEditingDraft(line.text);
+                              }}
+                            >
+                              <Edit3 size={13} />
+                            </button>
+                            {idx > 0 && (
+                              <button
+                                type="button"
+                                className="vn-tool-btn"
+                                title={isVi ? 'Gộp với câu phía trên' : 'Merge with previous'}
+                                onClick={() => handleMergeWithPrevious(line.id)}
+                              >
+                                <Merge size={13} />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="vn-tool-btn is-del"
+                              title={isVi ? 'Xóa dòng này' : 'Delete line'}
+                              onClick={() => handleDeleteLine(line.id)}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
                       {editingLineId === line.id ? (
                         <div className="vn-edit-box" onClick={(e) => e.stopPropagation()}>
                           <textarea
@@ -2018,7 +2356,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
                             rows={2}
                             autoFocus
                           />
-                          <div className="vn-edit-actions">
+                          <div className="vn-inline-btns">
                             <button
                               type="button"
                               className="btn btn-primary btn-xs"
@@ -2028,7 +2366,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
                             </button>
                             <button
                               type="button"
-                              className="btn btn-ghost btn-xs"
+                              className="btn btn-subtle btn-xs"
                               onClick={() => setEditingLineId(null)}
                             >
                               {isVi ? 'Hủy' : 'Cancel'}
@@ -2037,7 +2375,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
                         </div>
                       ) : (
                         <div
-                          className={`vn-line-text ${
+                          className={`vn-dialogue-text ${
                             vnCfg.clickLookupMode === 'click' ? 'vn-click-cursor' : ''
                           }`}
                           lang="ja"
@@ -2057,63 +2395,9 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
                       )}
 
                       {(line.translationVi || line.translationEn) && (
-                        <div className="vn-line-trans">
+                        <div className="vn-card-trans">
                           {line.translationVi && <div>🇻🇳 {line.translationVi}</div>}
                           {line.translationEn && <div>🇬🇧 {line.translationEn}</div>}
-                        </div>
-                      )}
-
-                      {!miniOverlay && (
-                        <div className="vn-line-actions" onClick={(e) => e.stopPropagation()}>
-                          <SpeakButton text={line.text} size={13} />
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title={isVi ? 'Dịch câu này' : 'Translate this line'}
-                            onClick={() => handleTranslateLineInline(line)}
-                          >
-                            <Languages size={13} />
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title={isVi ? 'Phân tích ngữ pháp & từ vựng câu này' : 'Analyze this line'}
-                            onClick={() => {
-                              setSelectedLineId(line.id);
-                              setSidebarOpen(true);
-                            }}
-                          >
-                            <Sparkles size={13} />
-                          </button>
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title={isVi ? 'Sửa text' : 'Edit text'}
-                            onClick={() => {
-                              setEditingLineId(line.id);
-                              setEditingDraft(line.text);
-                            }}
-                          >
-                            <Edit3 size={13} />
-                          </button>
-                          {idx > 0 && (
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              title={isVi ? 'Gộp với câu phía trên' : 'Merge with previous line'}
-                              onClick={() => handleMergeWithPrevious(line.id)}
-                            >
-                              <Merge size={13} />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            title={isVi ? 'Xóa dòng này' : 'Delete line'}
-                            onClick={() => handleDeleteLine(line.id)}
-                          >
-                            <Trash2 size={13} />
-                          </button>
                         </div>
                       )}
                     </article>
@@ -2123,10 +2407,10 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
             )}
           </div>
 
-          {/* Quick manual paste bar (hidden in Mini-Overlay) */}
+          {/* Sleek Manual Paste Bar */}
           {!miniOverlay && (
             <form
-              className="vn-manual-bar"
+              className="vn-paste-bar"
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!manualInput.trim()) return;
@@ -2139,125 +2423,136 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
                 onChange={(e) => setManualInput(e.target.value)}
                 placeholder={
                   isVi
-                    ? 'Dán thử hoặc gõ câu thoại tiếng Nhật bất kỳ để tra & phân tích ngay (Enter)...'
+                    ? 'Dán hoặc gõ câu tiếng Nhật bất kỳ để tra & phân tích ngay (Enter)...'
                     : 'Paste or type any Japanese dialogue line to look up & analyze (Enter)...'
                 }
               />
-              <button type="submit" className="btn btn-subtle btn-sm" disabled={!manualInput.trim()}>
-                <Plus size={14} /> {isVi ? 'Thêm dòng' : 'Add'}
+              <button type="submit" className="btn btn-subtle btn-xs" disabled={!manualInput.trim()}>
+                <Plus size={13} /> {isVi ? 'Thêm' : 'Add'}
               </button>
             </form>
           )}
         </section>
 
-        {/* Right: Full Ttsu Grammar / Vocab / Translation Sidebar */}
+        {/* Right: Resizable Analysis Sidebar */}
         {!miniOverlay && sidebarOpen && (
-          <div className="sidebar-container vn-sidebar-container" style={{ width: 440 }}>
-            <div className="sidebar-shell">
-              <nav className="sidebar-mode-tabs">
-                <button
-                  type="button"
-                  className={`sidebar-mode-tab ${sidebarTab === 'grammar' ? 'active' : ''}`}
-                  onClick={() => setSidebarTab('grammar')}
-                >
-                  <Sparkles size={14} />
-                  <span>{isVi ? 'Ngữ pháp' : 'Grammar'}</span>
-                  <span className="tab-count">{analysis?.uniqueGrammarCount ?? 0}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`sidebar-mode-tab ${sidebarTab === 'vocab' ? 'active' : ''}`}
-                  onClick={() => setSidebarTab('vocab')}
-                >
-                  <BookA size={14} />
-                  <span>{isVi ? 'Từ vựng' : 'Vocab'}</span>
-                  <span className="tab-count">{vocabAnalysis?.totalUniqueVocab ?? 0}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`sidebar-mode-tab ${sidebarTab === 'translate' ? 'active' : ''}`}
-                  onClick={() => setSidebarTab('translate')}
-                >
-                  <Languages size={14} />
-                  <span>{isVi ? 'Dịch' : 'Translate'}</span>
-                </button>
-              </nav>
+          <>
+            <div
+              className={`split-resizer ${sidebarResizing ? 'resizing' : ''}`}
+              onMouseDown={startSidebarResize}
+              title={isVi ? 'Kéo để chỉnh độ rộng bảng phân tích' : 'Drag to resize sidebar'}
+            />
+            <div
+              ref={sidebarContainerRef}
+              className="sidebar-container vn-sidebar-container"
+              style={{ width: `${sidebarWidth}px` }}
+            >
+              <div className="sidebar-shell" style={{ zoom: sidebarZoom }}>
+                <nav className="sidebar-mode-tabs">
+                  <button
+                    type="button"
+                    className={`sidebar-mode-tab ${sidebarTab === 'grammar' ? 'active' : ''}`}
+                    onClick={() => setSidebarTab('grammar')}
+                  >
+                    <Sparkles size={14} />
+                    <span>{isVi ? 'Ngữ pháp' : 'Grammar'}</span>
+                    <span className="tab-count">{analysis?.uniqueGrammarCount ?? 0}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`sidebar-mode-tab ${sidebarTab === 'vocab' ? 'active' : ''}`}
+                    onClick={() => setSidebarTab('vocab')}
+                  >
+                    <BookA size={14} />
+                    <span>{isVi ? 'Từ vựng' : 'Vocab'}</span>
+                    <span className="tab-count">{vocabAnalysis?.totalUniqueVocab ?? 0}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`sidebar-mode-tab ${sidebarTab === 'translate' ? 'active' : ''}`}
+                    onClick={() => setSidebarTab('translate')}
+                  >
+                    <Languages size={14} />
+                    <span>{isVi ? 'Dịch' : 'Translate'}</span>
+                  </button>
+                </nav>
 
-              <div className="vn-scope-strip">
-                <span>{isVi ? 'Phạm vi phân tích:' : 'Analyze scope:'}</span>
-                <div className="vn-scope-pills">
-                  <button
-                    type="button"
-                    className={analyzeScope === 'active' ? 'active' : ''}
-                    onClick={() => setAnalyzeScope('active')}
-                  >
-                    {isVi ? 'Câu đang chọn' : 'Active line'}
-                  </button>
-                  <button
-                    type="button"
-                    className={analyzeScope === 'recent5' ? 'active' : ''}
-                    onClick={() => setAnalyzeScope('recent5')}
-                  >
-                    {isVi ? '5 câu gần nhất' : 'Last 5 lines'}
-                  </button>
+                <div className="vn-scope-strip">
+                  <span>{isVi ? 'Phân tích:' : 'Scope:'}</span>
+                  <div className="vn-scope-pills">
+                    <button
+                      type="button"
+                      className={analyzeScope === 'active' ? 'active' : ''}
+                      onClick={() => setAnalyzeScope('active')}
+                    >
+                      {isVi ? 'Câu đang chọn' : 'Active line'}
+                    </button>
+                    <button
+                      type="button"
+                      className={analyzeScope === 'recent5' ? 'active' : ''}
+                      onClick={() => setAnalyzeScope('recent5')}
+                    >
+                      {isVi ? '5 câu gần nhất' : 'Last 5 lines'}
+                    </button>
+                  </div>
                 </div>
-              </div>
 
-              {sidebarTab === 'grammar' ? (
-                <GrammarSidebar
-                  settings={settings}
-                  analysis={analysis}
-                  analyzing={analyzing}
-                  dictReady={dictReady}
-                  studyStatuses={studyStatuses}
-                  selectedJlpt={selectedJlpt}
-                  onToggleJlpt={(lv) =>
-                    setSelectedJlpt((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(lv)) next.delete(lv);
-                      else next.add(lv);
-                      return next;
-                    })
-                  }
-                  statusFilter={statusFilter}
-                  onChangeStatusFilter={setStatusFilter}
-                  activeGrammarKey={activeGrammarKey}
-                  onSelectGrammar={setActiveGrammarKey}
-                  onSetStudyStatus={onSetStudyStatus}
-                  onUpdateSettings={onUpdateSettings}
-                  minedKeys={minedKeys}
-                  ankiAddedKeys={ankiAddedKeys}
-                  ankiPendingKeys={ankiPendingKeys}
-                  onMineGrammar={handleMineGrammar}
-                  onCompanionReact={onCompanionReact}
-                />
-              ) : sidebarTab === 'vocab' ? (
-                <VocabTab
-                  settings={settings}
-                  vocabAnalysis={vocabAnalysis}
-                  analyzing={analyzing}
-                  dictReady={vocabReady}
-                  vocabStatuses={vocabStatuses}
-                  minedKeys={minedKeys}
-                  ankiAddedKeys={ankiAddedKeys}
-                  ankiPendingKeys={ankiPendingKeys}
-                  onSetVocabStatus={onSetVocabStatus}
-                  onUpdateSettings={onUpdateSettings}
-                  onMineVocab={handleMineVocab}
-                />
-              ) : (
-                <TranslationTab
-                  settings={settings}
-                  paragraphs={analyzedTexts}
-                  requestedPassage={requestedPassage}
-                  onClearRequestedPassage={() => setRequestedPassage(null)}
-                  onChangeTargetLang={(lang) =>
-                    onUpdateSettings({ translationTargetLang: lang })
-                  }
-                />
-              )}
+                {sidebarTab === 'grammar' ? (
+                  <GrammarSidebar
+                    settings={settings}
+                    analysis={analysis}
+                    analyzing={analyzing}
+                    dictReady={dictReady}
+                    studyStatuses={studyStatuses}
+                    selectedJlpt={selectedJlpt}
+                    onToggleJlpt={(lv) =>
+                      setSelectedJlpt((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(lv)) next.delete(lv);
+                        else next.add(lv);
+                        return next;
+                      })
+                    }
+                    statusFilter={statusFilter}
+                    onChangeStatusFilter={setStatusFilter}
+                    activeGrammarKey={activeGrammarKey}
+                    onSelectGrammar={setActiveGrammarKey}
+                    onSetStudyStatus={onSetStudyStatus}
+                    onUpdateSettings={onUpdateSettings}
+                    minedKeys={minedKeys}
+                    ankiAddedKeys={ankiAddedKeys}
+                    ankiPendingKeys={ankiPendingKeys}
+                    onMineGrammar={handleMineGrammar}
+                    onCompanionReact={onCompanionReact}
+                  />
+                ) : sidebarTab === 'vocab' ? (
+                  <VocabTab
+                    settings={settings}
+                    vocabAnalysis={vocabAnalysis}
+                    analyzing={analyzing}
+                    dictReady={vocabReady}
+                    vocabStatuses={vocabStatuses}
+                    minedKeys={minedKeys}
+                    ankiAddedKeys={ankiAddedKeys}
+                    ankiPendingKeys={ankiPendingKeys}
+                    onSetVocabStatus={onSetVocabStatus}
+                    onUpdateSettings={onUpdateSettings}
+                    onMineVocab={handleMineVocab}
+                  />
+                ) : (
+                  <TranslationTab
+                    settings={settings}
+                    paragraphs={analyzedTexts}
+                    requestedPassage={requestedPassage}
+                    onClearRequestedPassage={() => setRequestedPassage(null)}
+                    onChangeTargetLang={(lang) =>
+                      onUpdateSettings({ translationTargetLang: lang })
+                    }
+                  />
+                )}
+              </div>
             </div>
-          </div>
+          </>
         )}
       </div>
 
