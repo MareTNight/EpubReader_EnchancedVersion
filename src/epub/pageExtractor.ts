@@ -241,18 +241,49 @@ export function scanTextAtPoint(
   if (!startNode || !contentEl.contains(startNode)) return null;
   if (isInsideSkippedTag(startNode, contentEl)) return null;
 
+  // If caretRangeFromPoint landed on an element boundary (e.g. <ruby>, <mark>, <span>),
+  // descend to the nearest valid non-<rt> Text node instead of aborting the lookup!
+  if (startNode.nodeType === Node.ELEMENT_NODE) {
+    const el = startNode as HTMLElement;
+    const child = el.childNodes[Math.min(startOffset, Math.max(0, el.childNodes.length - 1))] || el;
+    const innerWalker = document.createTreeWalker(child, NodeFilter.SHOW_TEXT);
+    let foundText: Text | null = null;
+    let n = innerWalker.nextNode() as Text | null;
+    while (n) {
+      if ((n.nodeValue?.trim().length ?? 0) > 0 && !isInsideSkippedTag(n, contentEl)) {
+        foundText = n;
+        break;
+      }
+      n = innerWalker.nextNode() as Text | null;
+    }
+    if (!foundText) return null;
+    startNode = foundText;
+    startOffset = 0;
+  }
+
   if (startNode.nodeType !== Node.TEXT_NODE) return null;
   const textNode = startNode as Text;
   const nodeLen = textNode.nodeValue?.length ?? 0;
   if (nodeLen === 0) return null;
 
-  // Adjust offset if caret landed right after the last character
+  // Adjust offset cleanly when caret lands right on the right edge of a character or node
   let offset = Math.min(startOffset, nodeLen - 1);
   // Check exact character bounding box distance so hovering empty margin doesn't trigger false lookup
   const charRange = document.createRange();
   charRange.setStart(textNode, offset);
   charRange.setEnd(textNode, Math.min(offset + 1, nodeLen));
-  const charRect = charRange.getBoundingClientRect();
+  let charRect = charRange.getBoundingClientRect();
+  // If user clicked the left half of char[offset] vs right half of char[offset-1] in horizontal text, pick closer char
+  if (offset > 0 && clientX < charRect.left) {
+    const prevRange = document.createRange();
+    prevRange.setStart(textNode, offset - 1);
+    prevRange.setEnd(textNode, offset);
+    const prevRect = prevRange.getBoundingClientRect();
+    if (clientX >= prevRect.left - 4 && clientX <= prevRect.right + 2) {
+      offset = offset - 1;
+      charRect = prevRect;
+    }
+  }
   const margin = Math.max(charRect.width, charRect.height, 24) * 0.9;
   if (
     clientX < charRect.left - margin ||

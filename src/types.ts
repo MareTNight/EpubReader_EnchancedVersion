@@ -353,6 +353,11 @@ export interface PageVocabAnalysisResult {
   elapsedMs: number;
 }
 
+export interface InflectionStepLabel {
+  vi: string;
+  en: string;
+}
+
 export interface HoverLookupMatch {
   id: string;
   headword: string;
@@ -366,6 +371,7 @@ export interface HoverLookupMatch {
   examples: VocabExampleSentence[];
   kanjiBreakdown: KanjiDetail[];
   deinflectedFrom?: string;
+  inflectionSteps?: InflectionStepLabel[];
 }
 
 export interface HoverLookupResult {

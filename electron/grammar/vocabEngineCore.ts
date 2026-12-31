@@ -1,6 +1,11 @@
 import type { AnalyzePageSentenceInput, JlptLevel } from './types';
 import type { TokenizerLike } from './grammarEngineCore';
 import {
+  deinflectJapanese,
+  getJmdictPosRuleMask,
+  type InflectionStepLabel,
+} from './jpDeinflector';
+import {
   compileWildcardRegex,
   matchesPosFilter,
   toHiraganaNorm,
@@ -101,6 +106,7 @@ export interface HoverLookupMatch {
   examples: VocabExampleSentence[];
   kanjiBreakdown: KanjiDetail[];
   deinflectedFrom?: string;
+  inflectionSteps?: InflectionStepLabel[];
 }
 
 export interface HoverLookupResult {
@@ -254,7 +260,14 @@ export class CoreVocabEngine {
 
     if (readingHint) {
       const hira = katakanaToHiragana(readingHint);
-      if (entry[2] === hira || entry[2] === readingHint) score += 35;
+      if (entry[2] === hira || entry[2] === readingHint) {
+        score += 45;
+      } else if (hira.length >= 2 && entry[2]) {
+        // Contextual prefix reading match (e.g. Kuromoji 'かよえ' -> 'かよう' beats 'とおる' / 'つう'; 'いっ' -> 'いく' beats 'おこなう')
+        const stemPrefix = hira.slice(0, Math.min(2, hira.length));
+        if (entry[2].startsWith(stemPrefix)) score += 32;
+        else if (entry[2][0] === hira[0]) score += 16;
+      }
     }
     if (entry[4] === 1) score += 28;
     if (entry[5]) score += 15 + (JLPT_SORT_WEIGHT[normalizeJlpt(entry[5])] || 0);
@@ -271,6 +284,50 @@ export class CoreVocabEngine {
     }));
     scored.sort((a, b) => b.score - a.score);
     return scored.slice(0, limit).map((s) => s.entry);
+  }
+
+  /**
+   * Resolves a conjugated or derived verb/adjective (e.g. Kuromoji's potential lemma "通える"
+   * or surface "通えた") to its POS-validated JMdict dictionary root ("通う").
+   */
+  private findBestDeinflectedEntries(
+    surface: string,
+    readingHint?: string,
+    limit = 3
+  ): Array<{ entry: RawVocabTuple; reasons: InflectionStepLabel[]; score: number }> {
+    const candidates = deinflectJapanese(surface);
+    if (candidates.length === 0) return [];
+
+    const bestByEntryId = new Map<
+      string,
+      { entry: RawVocabTuple; reasons: InflectionStepLabel[]; score: number }
+    >();
+
+    for (const cand of candidates) {
+      const idxs = this.lookupIndex.get(cand.term);
+      if (!idxs || idxs.length === 0) continue;
+
+      for (const idx of idxs) {
+        const entry = this.entries[idx];
+        // Strict JMdict POS validation prevents false noun/wrong-row matches (e.g. 通る v5r won't match 通えた v5u!)
+        const posMask = getJmdictPosRuleMask(entry[7]);
+        if ((posMask & cand.rules) === 0) continue;
+
+        let score = this.scoreEntry(entry, cand.term, readingHint);
+        // Prefer concise, natural conjugation chains & Kanji headwords when surface contains Kanji
+        score -= cand.reasons.length * 4;
+        if (KANJI_RE.test(surface) && KANJI_RE.test(entry[1])) score += 18;
+
+        const prev = bestByEntryId.get(entry[0]);
+        if (!prev || score > prev.score || (score === prev.score && cand.reasons.length < prev.reasons.length)) {
+          bestByEntryId.set(entry[0], { entry, reasons: cand.reasons, score });
+        }
+      }
+    }
+
+    return Array.from(bestByEntryId.values())
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit);
   }
 
   private resolveExamples(
@@ -480,7 +537,12 @@ export class CoreVocabEngine {
           const readingHint = tok.reading ? katakanaToHiragana(tok.reading) : undefined;
           matchedEntry =
             this.findBestEntries(lemma, readingHint, 1)[0] ||
-            (lemma !== tok.surface_form ? this.findBestEntries(tok.surface_form, readingHint, 1)[0] : null);
+            (lemma !== tok.surface_form ? this.findBestEntries(tok.surface_form, readingHint, 1)[0] : null) ||
+            (tok.pos === '動詞' || tok.pos === '形容詞'
+              ? this.findBestDeinflectedEntries(lemma, readingHint, 1)[0]?.entry ||
+                this.findBestDeinflectedEntries(tok.surface_form, readingHint, 1)[0]?.entry ||
+                null
+              : null);
         }
 
         if (matchedEntry) {
@@ -530,92 +592,156 @@ export class CoreVocabEngine {
       return { queryText: clean, matchLength: 0, matches: [] };
     }
 
-    const foundMap = new Map<string, HoverLookupMatch>();
+    interface RankedMatch {
+      match: HoverLookupMatch;
+      isExact: boolean;
+      rankScore: number;
+    }
+
+    const foundMap = new Map<string, RankedMatch>();
     let bestMatchLen = 0;
+
+    // Extract contextual Kuromoji reading hint for the first token (disambiguates homographs like 行く vs 行う, 通う vs 通る)
+    const tokens = tokenizer ? tokenizer.tokenize(clean) : [];
+    const firstTokenReading =
+      tokens.length > 0 && tokens[0].reading && tokens[0].reading !== '*'
+        ? katakanaToHiragana(tokens[0].reading)
+        : undefined;
 
     const addMatch = (
       entry: RawVocabTuple,
       matchedSurface: string,
       matchLength: number,
-      deinflectedFrom?: string
+      opts?: {
+        deinflectedFrom?: string;
+        inflectionSteps?: InflectionStepLabel[];
+        isExact?: boolean;
+        rankScore?: number;
+      }
     ) => {
-      if (foundMap.has(entry[0])) return;
+      const isExact = Boolean(opts?.isExact);
+      const rankScore =
+        opts?.rankScore ?? this.scoreEntry(entry, opts?.deinflectedFrom || matchedSurface, firstTokenReading);
+      const existing = foundMap.get(entry[0]);
+
+      // Upgrade existing entry if we found a LONGER conjugated span (e.g. 通えた > 通え),
+      // or same span with an exact match / richer inflection explanation
+      if (existing) {
+        const isBetter =
+          matchLength > existing.match.matchLength ||
+          (matchLength === existing.match.matchLength &&
+            ((isExact && !existing.isExact) ||
+              (Boolean(opts?.inflectionSteps?.length) && !existing.match.inflectionSteps?.length) ||
+              rankScore > existing.rankScore));
+        if (!isBetter) return;
+      }
+
       if (matchLength > bestMatchLen) bestMatchLen = matchLength;
       foundMap.set(entry[0], {
-        id: entry[0],
-        headword: entry[1],
-        reading: entry[2],
-        matchedSurface,
-        matchLength,
-        jlpt: normalizeJlpt(entry[5]),
-        common: entry[4] === 1,
-        pitch: entry[6],
-        senses: entry[7].map(([pos, glosses]) => ({ pos, glosses })),
-        examples: this.resolveExamples(entry, contextSentence ? [contextSentence] : undefined),
-        kanjiBreakdown: this.extractKanjiBreakdown(entry[1]),
-        deinflectedFrom,
+        isExact,
+        rankScore,
+        match: {
+          id: entry[0],
+          headword: entry[1],
+          reading: entry[2],
+          matchedSurface,
+          matchLength,
+          jlpt: normalizeJlpt(entry[5]),
+          common: entry[4] === 1,
+          pitch: entry[6],
+          senses: entry[7].map(([pos, glosses]) => ({ pos, glosses })),
+          examples: this.resolveExamples(entry, contextSentence ? [contextSentence] : undefined),
+          kanjiBreakdown: this.extractKanjiBreakdown(entry[1]),
+          deinflectedFrom: opts?.deinflectedFrom,
+          inflectionSteps: opts?.inflectionSteps,
+        },
       });
     };
 
-    if (tokenizer) {
-      const tokens = tokenizer.tokenize(clean);
-      if (tokens.length > 0) {
-        for (let span = Math.min(3, tokens.length); span >= 2; span--) {
-          const slice = tokens.slice(0, span);
-          const surf = slice.map((t) => t.surface_form).join('');
-          const last = slice[slice.length - 1];
-          const lastBasic = last.basic_form && last.basic_form !== '*' ? last.basic_form : last.surface_form;
-          const lemmatized =
-            slice
-              .slice(0, -1)
-              .map((t) => t.surface_form)
-              .join('') + lastBasic;
-          const readingHint = slice.every((t) => t.reading)
-            ? katakanaToHiragana(slice.map((t) => t.reading).join(''))
-            : undefined;
+    // 1. Yomitan-style longest-prefix scan with Typed Morphological Deinflection (covers 通えた -> 通う, 通えなかった, 食べさせられなかった, 行っちゃった, 寒くなかった, 日焼けした, etc.)
+    const maxPrefix = Math.min(18, clean.length);
+    for (let len = maxPrefix; len >= 1; len--) {
+      const sub = clean.slice(0, len);
+      if (!HAS_JP_RE.test(sub)) continue;
+      // If we already found a strong multi-character word/verb match (e.g. 通えた -> 通う),
+      // do not pollute results with unrelated 1-character Kanji/kana noise (e.g. 通【つう】)
+      if (len === 1 && bestMatchLen >= 2) continue;
 
-          for (const candidate of [lemmatized, surf]) {
-            const hits = this.findBestEntries(candidate, readingHint, 2);
-            for (const h of hits) {
-              addMatch(h, surf, surf.length, candidate !== surf ? candidate : undefined);
-            }
-            if (hits.length > 0) break;
-          }
-        }
+      // 1a. Exact dictionary headword / reading match
+      const exactHits = this.findBestEntries(sub, len <= 4 ? firstTokenReading : undefined, 3);
+      for (const h of exactHits) {
+        addMatch(h, sub, len, { isExact: true });
+      }
 
-        const t0 = tokens[0];
-        const surf0 = t0.surface_form;
-        const basic0 = t0.basic_form && t0.basic_form !== '*' ? t0.basic_form : surf0;
-        const reading0 = t0.reading ? katakanaToHiragana(t0.reading) : undefined;
-
-        for (const candidate of [basic0, surf0]) {
-          const hits = this.findBestEntries(candidate, reading0, 3);
-          for (const h of hits) {
-            addMatch(h, surf0, surf0.length, candidate !== surf0 ? candidate : undefined);
-          }
+      // 1b. Typed Japanese Deinflector (strict JMdict POS validation)
+      if (len >= 2) {
+        const deinflectedHits = this.findBestDeinflectedEntries(sub, firstTokenReading, 3);
+        for (const hit of deinflectedHits) {
+          addMatch(hit.entry, sub, len, {
+            deinflectedFrom: hit.entry[1],
+            inflectionSteps: hit.reasons,
+            isExact: false,
+            rankScore: hit.score,
+          });
         }
       }
     }
 
-    const maxPrefix = Math.min(12, clean.length);
-    for (let len = maxPrefix; len >= 1; len--) {
-      const sub = clean.slice(0, len);
-      if (!HAS_JP_RE.test(sub)) continue;
-      if (len === 1 && foundMap.size > 0 && !KANJI_RE.test(sub)) continue;
+    // 2. Kuromoji multi-token compound & lemmatizer fallback (catches irregular multi-token compounds like 放課後 / 職員室)
+    if (tokens.length > 0) {
+      for (let span = Math.min(3, tokens.length); span >= 2; span--) {
+        const slice = tokens.slice(0, span);
+        const surf = slice.map((t) => t.surface_form).join('');
+        const last = slice[slice.length - 1];
+        const lastBasic = last.basic_form && last.basic_form !== '*' ? last.basic_form : last.surface_form;
+        const lemmatized =
+          slice
+            .slice(0, -1)
+            .map((t) => t.surface_form)
+            .join('') + lastBasic;
+        const readingHint = slice.every((t) => t.reading && t.reading !== '*')
+          ? katakanaToHiragana(slice.map((t) => t.reading).join(''))
+          : undefined;
 
-      const hits = this.findBestEntries(sub, undefined, 2);
-      for (const h of hits) {
-        addMatch(h, sub, len);
+        for (const candidate of [lemmatized, surf]) {
+          const hits = this.findBestEntries(candidate, readingHint, 2);
+          for (const h of hits) {
+            addMatch(h, surf, surf.length, {
+              deinflectedFrom: candidate !== surf ? candidate : undefined,
+              isExact: candidate === surf,
+            });
+          }
+          if (hits.length > 0) break;
+        }
       }
-      if (foundMap.size >= 5) break;
+
+      const t0 = tokens[0];
+      const surf0 = t0.surface_form;
+      const basic0 = t0.basic_form && t0.basic_form !== '*' ? t0.basic_form : surf0;
+      if (surf0.length >= 2 || bestMatchLen < 2) {
+        for (const candidate of [basic0, surf0]) {
+          const hits = this.findBestEntries(candidate, firstTokenReading, 2);
+          for (const h of hits) {
+            addMatch(h, surf0, surf0.length, {
+              deinflectedFrom: candidate !== surf0 ? candidate : undefined,
+              isExact: candidate === surf0,
+            });
+          }
+        }
+      }
     }
 
     const matches = Array.from(foundMap.values())
       .sort((a, b) => {
-        if (b.matchLength !== a.matchLength) return b.matchLength - a.matchLength;
-        if (a.common !== b.common) return a.common ? -1 : 1;
-        return JLPT_SORT_WEIGHT[b.jlpt] - JLPT_SORT_WEIGHT[a.jlpt];
+        if (b.match.matchLength !== a.match.matchLength) {
+          return b.match.matchLength - a.match.matchLength;
+        }
+        if (a.isExact !== b.isExact) return a.isExact ? -1 : 1;
+        if (b.rankScore !== a.rankScore) return b.rankScore - a.rankScore;
+        if (a.match.common !== b.match.common) return a.match.common ? -1 : 1;
+        return JLPT_SORT_WEIGHT[b.match.jlpt] - JLPT_SORT_WEIGHT[a.match.jlpt];
       })
+      .map((r) => r.match)
       .slice(0, 5);
 
     return {
@@ -771,6 +897,21 @@ export class CoreVocabEngine {
           if (e[4] === 1) sc += 45;
           sc += (JLPT_SORT_WEIGHT[normalizeJlpt(e[5])] || 0) * 10;
           if (e[8]?.length > 0) sc += 10;
+          scored.push({ score: sc, entry: e });
+        }
+      }
+
+      // Also deinflect conjugated Japanese verbs/adjectives typed directly into Jisho search (e.g. 通えた -> 通う)
+      for (const key of exactKeys) {
+        if (!HAS_JP_RE.test(key) || key.length < 2) continue;
+        const deinfHits = this.findBestDeinflectedEntries(key, undefined, 5);
+        for (const hit of deinfHits) {
+          const e = hit.entry;
+          if (seen.has(e[0]) || !passesFilters(e)) continue;
+          seen.add(e[0]);
+          let sc = 275 - hit.reasons.length * 6;
+          if (e[4] === 1) sc += 45;
+          sc += (JLPT_SORT_WEIGHT[normalizeJlpt(e[5])] || 0) * 10;
           scored.push({ score: sc, entry: e });
         }
       }

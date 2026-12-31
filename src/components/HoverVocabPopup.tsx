@@ -578,8 +578,22 @@ export const HoverVocabPopup: React.FC<HoverVocabPopupProps> = ({
                       </span>
                     )}
                     {m.deinflectedFrom && (
-                      <span className="norm-pill">
-                        {m.matchedSurface} → {m.deinflectedFrom}
+                      <span
+                        className="norm-pill inflection-chain-pill"
+                        title={
+                          isVi
+                            ? `Nhận diện dạng chia:「${m.matchedSurface}」từ thể gốc「${m.deinflectedFrom}」`
+                            : `Deinflected "${m.matchedSurface}" from dictionary root "${m.deinflectedFrom}"`
+                        }
+                      >
+                        <strong>{m.matchedSurface}</strong>
+                        <span> ← {m.deinflectedFrom}</span>
+                        {m.inflectionSteps && m.inflectionSteps.length > 0 && (
+                          <span className="inflection-steps-tag">
+                            {' • '}
+                            {m.inflectionSteps.map((st) => (isVi ? st.vi : st.en)).join(' → ')}
+                          </span>
+                        )}
                       </span>
                     )}
                   </div>
