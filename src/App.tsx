@@ -17,6 +17,7 @@ import { SrsDeckView } from './components/SrsDeckView';
 import { MiniGamesView, type GameId, type SourceMode } from './components/MiniGamesView';
 import { JlptGrammarLibraryView } from './components/JlptGrammarLibraryView';
 import { VnTexthookerView } from './components/VnTexthookerView';
+import { DictionaryView } from './components/DictionaryView';
 import { CustomBackgroundLayer } from './components/CustomBackgroundLayer';
 import { Live2DCompanion } from './components/Live2DCompanion';
 import { AudioControlBar } from './components/AudioControlBar';
@@ -65,6 +66,8 @@ export const App: React.FC = () => {
   const [jlptOpen, setJlptOpen] = useState(false);
   const [gamesOpen, setGamesOpen] = useState(false);
   const [vnOpen, setVnOpen] = useState(false);
+  const [dictOpen, setDictOpen] = useState(false);
+  const [dictInitialQuery, setDictInitialQuery] = useState('');
   const [gamesLaunch, setGamesLaunch] = useState<{ game?: GameId; source?: SourceMode }>({});
 
   const [settings, setSettings] = useState<AppSettings>(FALLBACK_SETTINGS);
@@ -257,6 +260,32 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
   }, [settings.theme]);
+
+  const openDictionary = useCallback((initialQuery?: string) => {
+    const sel = (window.getSelection?.()?.toString() || '').trim().slice(0, 48);
+    const seed = initialQuery !== undefined ? initialQuery : sel;
+    if (seed) setDictInitialQuery(seed);
+    setDictOpen(true);
+  }, []);
+
+  // Global Ctrl+K shortcut to open/toggle Offline Jisho Pro Dictionary from anywhere
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setDictOpen((wasOpen) => {
+          if (!wasOpen) {
+            const sel = (window.getSelection?.()?.toString() || '').trim().slice(0, 48);
+            if (sel) setDictInitialQuery(sel);
+            return true;
+          }
+          return false;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const handleUpdateSettings = (patch: Partial<AppSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
@@ -579,6 +608,7 @@ export const App: React.FC = () => {
               setVnOpen(false);
               refreshSrsMeta();
             }}
+            onOpenDictionary={() => openDictionary()}
             onUpdateSettings={handleUpdateSettings}
             onSetStudyStatus={handleSetStudyStatus}
             onSetVocabStatus={handleSetVocabStatus}
@@ -659,6 +689,7 @@ export const App: React.FC = () => {
               window.desktopApi.getLibrary().then(setBooks).catch(console.error);
             }}
             onOpenSrs={() => setSrsOpen(true)}
+            onOpenDictionary={() => openDictionary()}
             onUpdateSettings={handleUpdateSettings}
             onSetStudyStatus={handleSetStudyStatus}
             onSetVocabStatus={handleSetVocabStatus}
@@ -675,6 +706,7 @@ export const App: React.FC = () => {
             dictInfo={dictInfo}
             dueCardsCount={dueCardsCount}
             onOpenBook={setActiveBook}
+            onOpenDictionary={() => openDictionary('')}
             onOpenVnTexthooker={() => setVnOpen(true)}
             onOpenSrs={() => setSrsOpen(true)}
             onOpenJlptLibrary={() => setJlptOpen(true)}
@@ -700,6 +732,27 @@ export const App: React.FC = () => {
         bubbleText={companionBubble}
         onHide={() => handleUpdateSettings({ l2dEnabled: false })}
       />
+
+      {dictOpen && (
+        <div className="jisho-overlay-layer">
+          <DictionaryView
+            settings={settings}
+            initialQuery={dictInitialQuery}
+            dictReady={Boolean(dictInfo?.loaded)}
+            vocabReady={Boolean(vocabDictInfo?.loaded)}
+            minedKeys={minedKeys}
+            ankiAddedKeys={ankiAddedKeys}
+            ankiPendingKeys={ankiPendingKeys}
+            onBack={() => {
+              setDictOpen(false);
+              refreshSrsMeta();
+            }}
+            onUpdateSettings={handleUpdateSettings}
+            onMineCard={handleMineCard}
+            onCompanionReact={triggerCompanion}
+          />
+        </div>
+      )}
 
       <AudioControlBar language={settings.language} />
 

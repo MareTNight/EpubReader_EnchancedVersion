@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import {
   ArrowLeft,
   BookA,
+  BookMarked,
   Brain,
   ChevronLeft,
   ChevronRight,
@@ -63,6 +64,7 @@ interface ReaderViewProps {
   dueCardsCount: number;
   onBackToLibrary: () => void;
   onOpenSrs: () => void;
+  onOpenDictionary?: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onSetStudyStatus: (key: string, status: StudyStatus) => void;
   onSetVocabStatus: (vocabId: string, status: StudyStatus) => void;
@@ -99,6 +101,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
   dueCardsCount,
   onBackToLibrary,
   onOpenSrs,
+  onOpenDictionary,
   onUpdateSettings,
   onSetStudyStatus,
   onSetVocabStatus,
@@ -899,6 +902,21 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             <span>SRS</span>
             {dueCardsCount > 0 && <span className="due-badge-pill">{dueCardsCount}</span>}
           </button>
+
+          {onOpenDictionary && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={onOpenDictionary}
+              title={
+                isVi
+                  ? 'Tra từ điển Jisho Pro Offline (Ctrl+K)'
+                  : 'Offline Jisho Pro Dictionary (Ctrl+K)'
+              }
+            >
+              <BookMarked size={16} />
+            </button>
+          )}
 
           <button type="button" className="icon-btn" onClick={cycleTheme} title={t('themeLabel')}>
             {settings.theme === 'dark' ? <Moon size={16} /> : <Sun size={16} />}

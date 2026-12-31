@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   BookA,
+  BookMarked,
   Camera,
   Check,
   ChevronDown,
@@ -75,6 +76,7 @@ interface VnTexthookerViewProps {
   ankiAddedKeys?: Set<string>;
   ankiPendingKeys?: Set<string>;
   onBack: () => void;
+  onOpenDictionary?: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onSetStudyStatus: (key: string, status: StudyStatus) => void;
   onSetVocabStatus: (vocabId: string, status: StudyStatus) => void;
@@ -164,6 +166,7 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
   ankiAddedKeys,
   ankiPendingKeys,
   onBack,
+  onOpenDictionary,
   onUpdateSettings,
   onSetStudyStatus,
   onSetVocabStatus,
@@ -1329,6 +1332,21 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
                       : 'Shift+Hover'}
                 </button>
               </div>
+
+              {onOpenDictionary && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={onOpenDictionary}
+                  title={
+                    isVi
+                      ? 'Mở Từ điển Jisho Pro Offline (Ctrl+K)'
+                      : 'Open Offline Jisho Pro Dictionary (Ctrl+K)'
+                  }
+                >
+                  <BookMarked size={16} />
+                </button>
+              )}
 
               <button
                 type="button"

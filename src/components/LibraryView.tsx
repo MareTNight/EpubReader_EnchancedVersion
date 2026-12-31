@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  BookMarked,
   BookOpen,
   BookOpenCheck,
   BookPlus,
@@ -24,6 +25,7 @@ interface LibraryViewProps {
   dictInfo: DictionaryInfo | null;
   dueCardsCount: number;
   onOpenBook: (book: BookMeta) => void;
+  onOpenDictionary: () => void;
   onOpenVnTexthooker: () => void;
   onOpenSrs: () => void;
   onOpenMiniGames: () => void;
@@ -43,6 +45,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   dictInfo,
   dueCardsCount,
   onOpenBook,
+  onOpenDictionary,
   onOpenVnTexthooker,
   onOpenSrs,
   onOpenMiniGames,
@@ -98,6 +101,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         </div>
 
         <div className="library-header-actions">
+          <button
+            type="button"
+            className="btn btn-secondary jisho-launch-btn"
+            onClick={onOpenDictionary}
+            title={
+              settings.language === 'vi'
+                ? 'Tra từ điển Jisho Pro Offline (Kanji #kanji, Bộ thủ, Hán Việt, Pitch Accent, Ví dụ) — Phím tắt Ctrl+K'
+                : 'Offline Jisho Pro Dictionary (#kanji, Radicals, Pitch Accent, Examples) — Shortcut Ctrl+K'
+            }
+          >
+            <BookMarked size={16} />
+            <span>{settings.language === 'vi' ? 'Từ điển' : 'Dictionary'}</span>
+          </button>
           <button
             type="button"
             className="btn btn-secondary vn-launch-btn"

@@ -25,11 +25,26 @@ export interface TranslatedParagraphResult {
   cached: boolean;
 }
 
+const HAS_JP_RE = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/;
+const POISONED_TRANSLATION_RE =
+  /MYMEMORY WARNING|QUERY LENGTH LIMIT|PLEASE SELECT TWO DISTINCT|INVALID TARGET LANGUAGE|302 Moved|google\.com\/sorry/i;
+
+export function detectSourceLang(text: string): 'ja' | 'en' {
+  return HAS_JP_RE.test(text) ? 'ja' : 'en';
+}
+
+export function isValidTranslatedText(text: string): boolean {
+  const clean = (text || '').trim();
+  if (!clean) return false;
+  if (POISONED_TRANSLATION_RE.test(clean)) return false;
+  return true;
+}
+
 function hashKey(provider: string, lang: 'vi' | 'en', text: string): string {
   return crypto.createHash('sha256').update(`${provider}:${lang}:${text}`).digest('hex').slice(0, 24);
 }
 
-function httpRequestJson(
+function httpRequestText(
   urlStr: string,
   options: {
     method?: 'GET' | 'POST';
@@ -37,7 +52,7 @@ function httpRequestJson(
     body?: string;
     timeoutMs?: number;
   } = {}
-): Promise<unknown> {
+): Promise<{ statusCode: number; body: string }> {
   return new Promise((resolve, reject) => {
     const parsed = new URL(urlStr);
     const lib = parsed.protocol === 'http:' ? http : https;
@@ -46,41 +61,20 @@ function httpRequestJson(
       {
         method: options.method || 'GET',
         headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) TtsuGrammarReader/1.0',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
           ...(options.headers || {}),
         },
-        timeout: options.timeoutMs ?? 15_000,
+        timeout: options.timeoutMs ?? 14_000,
       },
       (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
         res.on('end', () => {
-          const raw = Buffer.concat(chunks).toString('utf8');
-          if (res.statusCode && res.statusCode >= 300) {
-            if (raw.includes('google.com/sorry') || res.statusCode === 429 || res.statusCode === 302) {
-              reject(
-                new Error(
-                  'GOOGLE_RATE_LIMIT: Google Translate tạm thời giới hạn tốc độ theo IP. Hãy đợi vài phút hoặc chuyển sang DeepL/OpenAI trong Cài đặt.'
-                )
-              );
-              return;
-            }
-            reject(new Error(`HTTP ${res.statusCode}: ${raw.slice(0, 200)}`));
-            return;
-          }
-          try {
-            resolve(JSON.parse(raw));
-          } catch {
-            if (raw.includes('google.com/sorry') || raw.includes('302 Moved')) {
-              reject(
-                new Error(
-                  'GOOGLE_RATE_LIMIT: Google Translate tạm thời giới hạn tốc độ theo IP. Hãy đợi vài phút hoặc chuyển sang DeepL/OpenAI trong Cài đặt.'
-                )
-              );
-              return;
-            }
-            reject(new Error(`Invalid JSON response: ${raw.slice(0, 160)}`));
-          }
+          resolve({
+            statusCode: res.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString('utf8'),
+          });
         });
       }
     );
@@ -93,11 +87,41 @@ function httpRequestJson(
   });
 }
 
+async function httpRequestJson(
+  urlStr: string,
+  options: {
+    method?: 'GET' | 'POST';
+    headers?: Record<string, string>;
+    body?: string;
+    timeoutMs?: number;
+  } = {}
+): Promise<unknown> {
+  const { statusCode, body: raw } = await httpRequestText(urlStr, options);
+  if (statusCode >= 300) {
+    if (raw.includes('google.com/sorry') || statusCode === 429 || statusCode === 302) {
+      throw new Error(
+        'GOOGLE_RATE_LIMIT: Google Translate tạm thời giới hạn tốc độ theo IP. Đang tự chuyển máy chủ dự phòng.'
+      );
+    }
+    throw new Error(`HTTP ${statusCode}: ${raw.slice(0, 180)}`);
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    if (raw.includes('google.com/sorry') || raw.includes('302 Moved')) {
+      throw new Error(
+        'GOOGLE_RATE_LIMIT: Google Translate tạm thời giới hạn tốc độ theo IP.'
+      );
+    }
+    throw new Error(`Invalid JSON response: ${raw.slice(0, 140)}`);
+  }
+}
+
 function splitLongParagraph(text: string, maxChars = 1600): string[] {
   if (text.length <= maxChars) return [text];
   const chunks: string[] = [];
   let cur = '';
-  const sentences = text.split(/(?<=[。！？!?])/);
+  const sentences = text.split(/(?<=[。！？!?\.])\s*/);
   for (const s of sentences) {
     if (cur.length + s.length > maxChars && cur.length > 0) {
       chunks.push(cur);
@@ -110,11 +134,12 @@ function splitLongParagraph(text: string, maxChars = 1600): string[] {
   return chunks;
 }
 
-async function translateGoogle(text: string, lang: 'vi' | 'en'): Promise<string> {
-  const chunks = splitLongParagraph(text, 1600);
+// Tier 1: Google Translate gtx endpoint (sl=auto supports JA->VI, JA->EN, AND EN->VI!)
+async function translateGoogleGtx(text: string, lang: 'vi' | 'en'): Promise<string> {
+  const chunks = splitLongParagraph(text, 1500);
   const translatedChunks: string[] = [];
   for (const chunk of chunks) {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=${lang}&dt=t&q=${encodeURIComponent(
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${lang}&dt=t&q=${encodeURIComponent(
       chunk
     )}`;
     const json = (await httpRequestJson(url)) as unknown[];
@@ -124,31 +149,144 @@ async function translateGoogle(text: string, lang: 'vi' | 'en'): Promise<string>
         .join('');
       translatedChunks.push(joined);
     } else {
-      throw new Error('Unexpected Google Translate response format');
+      throw new Error('Unexpected Google gtx response format');
     }
   }
-  return translatedChunks.join(' ').trim();
+  const out = translatedChunks.join(' ').trim();
+  if (!isValidTranslatedText(out)) throw new Error('Invalid Google gtx translation');
+  return out;
 }
 
+// Tier 2: Google clients5 dict-chrome-ex endpoint (separate quota pool from gtx!)
+async function translateGoogleClients5(text: string, lang: 'vi' | 'en'): Promise<string> {
+  const chunks = splitLongParagraph(text, 1400);
+  const translatedChunks: string[] = [];
+  for (const chunk of chunks) {
+    const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=${lang}&q=${encodeURIComponent(
+      chunk
+    )}`;
+    const json = await httpRequestJson(url);
+    let piece = '';
+    if (Array.isArray(json)) {
+      if (typeof json[0] === 'string') {
+        piece = json[0];
+      } else if (Array.isArray(json[0]) && typeof json[0][0] === 'string') {
+        piece = json[0][0];
+      }
+    }
+    if (!piece) throw new Error('Unexpected clients5 response format');
+    translatedChunks.push(piece);
+  }
+  const out = translatedChunks.join(' ').trim();
+  if (!isValidTranslatedText(out)) throw new Error('Invalid clients5 translation');
+  return out;
+}
+
+// Tier 3: Microsoft Edge / Bing Neural Translator (free official browser endpoint, high JA/EN->VI quality!)
+let cachedEdgeToken = '';
+let cachedEdgeTokenExp = 0;
+
+async function getEdgeTranslatorToken(): Promise<string> {
+  if (cachedEdgeToken && Date.now() < cachedEdgeTokenExp) {
+    return cachedEdgeToken;
+  }
+  const { statusCode, body } = await httpRequestText('https://edge.microsoft.com/translate/auth', {
+    timeoutMs: 8000,
+  });
+  const token = body.trim();
+  if (statusCode >= 300 || !token || token.length < 20) {
+    throw new Error(`Edge translate auth failed (${statusCode})`);
+  }
+  cachedEdgeToken = token;
+  cachedEdgeTokenExp = Date.now() + 7 * 60 * 1000; // Refresh every 7 min
+  return token;
+}
+
+async function translateMicrosoftEdge(text: string, lang: 'vi' | 'en'): Promise<string> {
+  const token = await getEdgeTranslatorToken();
+  const chunks = splitLongParagraph(text, 1400);
+  const body = JSON.stringify(chunks.map((c) => ({ Text: c })));
+  const srcLang = detectSourceLang(text);
+  const url = `https://api-edge.cognitive.microsofttranslator.com/translate?from=${srcLang}&to=${lang}&api-version=3.0&includeSentenceLength=false`;
+  const json = (await httpRequestJson(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body,
+    timeoutMs: 14_000,
+  })) as Array<{ translations?: Array<{ text?: string }> }>;
+  if (!Array.isArray(json) || json.length === 0) {
+    throw new Error('Empty Edge translator response');
+  }
+  const out = json
+    .map((item) => item?.translations?.[0]?.text || '')
+    .join(' ')
+    .trim();
+  if (!isValidTranslatedText(out)) throw new Error('Invalid Edge translation');
+  return out;
+}
+
+// Tier 4: MyMemory fallback (strictly validated against quota warning strings)
 async function translateMyMemoryFallback(text: string, lang: 'vi' | 'en'): Promise<string> {
-  const chunks = splitLongParagraph(text, 480);
+  const srcLang = detectSourceLang(text);
+  if (srcLang === lang) return text.trim();
+  const chunks = splitLongParagraph(text, 460);
   const out: string[] = [];
   for (const chunk of chunks) {
-    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=ja|${lang}`;
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=${srcLang}|${lang}`;
     const json = (await httpRequestJson(url)) as {
+      responseStatus?: number;
       responseData?: { translatedText?: string };
     };
-    if (json?.responseData?.translatedText) {
-      out.push(json.responseData.translatedText);
+    const piece = json?.responseData?.translatedText || '';
+    if (json?.responseStatus && json.responseStatus >= 400) {
+      throw new Error(`MyMemory HTTP ${json.responseStatus}`);
+    }
+    if (!isValidTranslatedText(piece)) {
+      throw new Error('MyMemory returned warning or empty text');
+    }
+    out.push(piece);
+  }
+  const joined = out.join(' ').trim();
+  if (!isValidTranslatedText(joined)) throw new Error('Invalid MyMemory translation');
+  return joined;
+}
+
+/**
+ * Resilient 4-tier free translation cascade:
+ * Google gtx -> Google clients5 -> Microsoft Edge Neural -> MyMemory.
+ */
+async function translateFreeCascade(text: string, lang: 'vi' | 'en'): Promise<string> {
+  const srcLang = detectSourceLang(text);
+  // Skip redundant EN->EN network call
+  if (srcLang === 'en' && lang === 'en') return text.trim();
+
+  const tiers: Array<() => Promise<string>> = [
+    () => translateGoogleGtx(text, lang),
+    () => translateGoogleClients5(text, lang),
+    () => translateMicrosoftEdge(text, lang),
+    () => translateMyMemoryFallback(text, lang),
+  ];
+
+  let lastErr: unknown = null;
+  for (const fn of tiers) {
+    try {
+      const result = await fn();
+      if (isValidTranslatedText(result)) return result;
+    } catch (err) {
+      lastErr = err;
     }
   }
-  return out.join(' ').trim();
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error('Không thể kết nối dịch tự động. Hãy kiểm tra mạng hoặc cấu hình DeepL/OpenAI trong Cài đặt.');
 }
 
 async function translateDeepL(text: string, apiKey: string, lang: 'vi' | 'en'): Promise<string> {
-  // DeepL does not support Vietnamese yet; cleanly route VI to Google Translate
   if (lang === 'vi') {
-    return translateGoogle(text, 'vi');
+    return translateFreeCascade(text, 'vi');
   }
   if (!apiKey) throw new Error('DeepL API key is not configured in Settings');
   const isFree = apiKey.endsWith(':fx');
@@ -157,7 +295,7 @@ async function translateDeepL(text: string, apiKey: string, lang: 'vi' | 'en'): 
     : 'https://api.deepl.com/v2/translate';
   const body = JSON.stringify({
     text: [text],
-    source_lang: 'JA',
+    source_lang: detectSourceLang(text).toUpperCase(),
     target_lang: 'EN',
   });
   const json = (await httpRequestJson(endpoint, {
@@ -169,7 +307,9 @@ async function translateDeepL(text: string, apiKey: string, lang: 'vi' | 'en'): 
     body,
   })) as { translations?: Array<{ text: string }> };
   const translated = json.translations?.[0]?.text;
-  if (!translated) throw new Error('Empty DeepL translation response');
+  if (!translated || !isValidTranslatedText(translated)) {
+    throw new Error('Empty DeepL translation response');
+  }
   return translated.trim();
 }
 
@@ -182,8 +322,8 @@ async function translateOpenAICompat(
 ): Promise<string> {
   const systemPrompt =
     lang === 'vi'
-      ? 'Bạn là dịch giả văn học Nhật–Việt xuất sắc. Hãy dịch đoạn văn tiếng Nhật sau sang tiếng Việt tự nhiên, sát sắc thái nguyên tác. Chỉ xuất ra bản dịch tiếng Việt, không giải thích thêm.'
-      : 'You are a skilled literary Japanese-to-English translator. Translate the given Japanese passage naturally and accurately into English. Output only the English translation without extra commentary.';
+      ? 'Bạn là dịch giả văn học Nhật–Việt xuất sắc. Hãy dịch đoạn văn sau sang tiếng Việt tự nhiên, sát sắc thái nguyên tác. Chỉ xuất ra bản dịch tiếng Việt, không giải thích thêm.'
+      : 'You are a skilled literary Japanese-to-English translator. Translate the given passage naturally and accurately into English. Output only the English translation without extra commentary.';
 
   const body = JSON.stringify({
     model,
@@ -205,8 +345,14 @@ async function translateOpenAICompat(
     timeoutMs: 30_000,
   })) as { choices?: Array<{ message?: { content?: string } }> };
   const translated = json.choices?.[0]?.message?.content;
-  if (!translated) throw new Error('Empty LLM translation response');
+  if (!translated || !isValidTranslatedText(translated)) {
+    throw new Error('Empty LLM translation response');
+  }
   return translated.trim();
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
 }
 
 export class ParagraphTranslator {
@@ -223,7 +369,19 @@ export class ParagraphTranslator {
     if (!fs.existsSync(this.cachePath)) return;
     try {
       const parsed = JSON.parse(fs.readFileSync(this.cachePath, 'utf8'));
-      if (parsed && typeof parsed === 'object') this.cache = parsed;
+      if (parsed && typeof parsed === 'object') {
+        const cleanCache: Record<string, string> = {};
+        let purged = false;
+        for (const [k, v] of Object.entries(parsed)) {
+          if (typeof v === 'string' && isValidTranslatedText(v)) {
+            cleanCache[k] = v;
+          } else {
+            purged = true;
+          }
+        }
+        this.cache = cleanCache;
+        if (purged) this.saveCache();
+      }
     } catch {
       this.cache = {};
     }
@@ -249,7 +407,7 @@ export class ParagraphTranslator {
     config: TranslationConfig
   ): Promise<{ text: string; cached: boolean }> {
     const key = hashKey(config.provider, lang, clean);
-    if (this.cache[key]) {
+    if (this.cache[key] && isValidTranslatedText(this.cache[key])) {
       return { text: this.cache[key], cached: true };
     }
 
@@ -265,19 +423,13 @@ export class ParagraphTranslator {
         config.customModel || 'gpt-4o-mini'
       );
     } else {
-      try {
-        translatedText = await translateGoogle(clean, lang);
-      } catch (primaryErr) {
-        try {
-          translatedText = await translateMyMemoryFallback(clean, lang);
-        } catch {
-          throw primaryErr;
-        }
-      }
+      translatedText = await translateFreeCascade(clean, lang);
     }
 
-    this.cache[key] = translatedText;
-    this.saveCache();
+    if (isValidTranslatedText(translatedText)) {
+      this.cache[key] = translatedText;
+      this.saveCache();
+    }
     return { text: translatedText, cached: false };
   }
 
@@ -339,7 +491,7 @@ export class ParagraphTranslator {
         continue;
       }
       const key = hashKey(config.provider, lang, clean);
-      if (this.cache[key]) {
+      if (this.cache[key] && isValidTranslatedText(this.cache[key])) {
         out[i] = { text: this.cache[key], cached: true };
       } else {
         missingIdxs.push(i);
@@ -350,7 +502,7 @@ export class ParagraphTranslator {
       return out.map((x) => x || { text: '', cached: true });
     }
 
-    // Batch Google Translate calls into 1 HTTP request per ~1350 chars (reduces request count ~20x, preventing 302 rate-limit!)
+    // Batch free translation into 1 HTTP request per ~1300 chars (prevents IP rate-limit!)
     if (config.provider === 'google' && missingIdxs.length > 1) {
       let cursor = 0;
       let batchFailed = false;
@@ -360,7 +512,7 @@ export class ParagraphTranslator {
         while (cursor < missingIdxs.length) {
           const idx = missingIdxs[cursor];
           const singleLine = items[idx].trim().replace(/\s*\n+\s*/g, ' ');
-          if (group.length > 0 && charSum + singleLine.length + 1 > 1350) break;
+          if (group.length > 0 && charSum + singleLine.length + 1 > 1300) break;
           group.push(idx);
           charSum += singleLine.length + 1;
           cursor++;
@@ -368,39 +520,45 @@ export class ParagraphTranslator {
 
         const joined = group.map((idx) => items[idx].trim().replace(/\s*\n+\s*/g, ' ')).join('\n');
         try {
-          const translatedJoined = await translateGoogle(joined, lang);
-          const lines = translatedJoined.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+          const translatedJoined = await translateFreeCascade(joined, lang);
+          const lines = translatedJoined
+            .split(/\n+/)
+            .map((l) => l.trim())
+            .filter(Boolean);
           if (lines.length === group.length) {
             for (let k = 0; k < group.length; k++) {
               const idx = group[k];
               const clean = items[idx].trim();
               const tr = lines[k];
-              this.cache[hashKey(config.provider, lang, clean)] = tr;
+              if (isValidTranslatedText(tr)) {
+                this.cache[hashKey(config.provider, lang, clean)] = tr;
+              }
               out[idx] = { text: tr, cached: false };
             }
             this.saveCache();
           } else {
-            // Line split mismatch: fall back cleanly for this group
+            // Line split mismatch: resolve cleanly via cascade with gentle pacing
             for (const idx of group) {
               out[idx] = await this.translateSingleLang(items[idx].trim(), lang, config);
+              await sleep(110);
             }
           }
         } catch {
           batchFailed = true;
-          // Fall back to MyMemory / per-item error handling for remaining items
           for (const idx of group) {
             if (!out[idx]) {
               out[idx] = await this.translateSingleLang(items[idx].trim(), lang, config);
+              await sleep(140);
             }
           }
         }
       }
     }
 
-    // Resolve any remaining uncached items individually
     for (const idx of missingIdxs) {
       if (!out[idx]) {
         out[idx] = await this.translateSingleLang(items[idx].trim(), lang, config);
+        if (missingIdxs.length > 2) await sleep(110);
       }
     }
 

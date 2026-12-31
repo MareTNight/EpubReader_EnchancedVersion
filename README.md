@@ -2,9 +2,9 @@
 
 # 文 Ttsu Grammar Reader
 
-### Offline-First Japanese EPUB Reader, Visual Novel Texthooker & Immersion Suite for Windows
+### Offline-First Japanese EPUB Reader, Visual Novel Texthooker, Offline Jisho Pro Dictionary & Immersion Suite for Windows
 
-*Inspired by [ッツ Ebook Reader](https://reader.ttsu.app/), [Bunpro](https://bunpro.jp/) & [TheMoeWay VN Guide (`learnjapanese.moe`)](https://learnjapanese.moe/vn/) — built with Electron, React & TypeScript*
+*Inspired by [ッツ Ebook Reader](https://reader.ttsu.app/), [Jisho.org](https://jisho.org/), [Bunpro](https://bunpro.jp/) & [TheMoeWay VN Guide (`learnjapanese.moe`)](https://learnjapanese.moe/vn/) — built with Electron, React & TypeScript*
 
 [![GitHub Release](https://img.shields.io/github/v/release/MareTNight/EpubReader_EnchancedVersion?style=for-the-badge&color=14b8a6&label=Download%20Windows)](https://github.com/MareTNight/EpubReader_EnchancedVersion/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0ea5e9?style=for-the-badge&logo=windows)](https://github.com/MareTNight/EpubReader_EnchancedVersion/releases/latest)
@@ -115,8 +115,20 @@ Play Japanese Visual Novels directly alongside **Ttsu Grammar Reader** — no Ch
 
 ---
 
-### 6. More Immersion Features
-- **Vietnamese, English & Bilingual Translation**: Translate highlighted passages or the entire visible page into `VI`, `EN`, or `VI + EN` via batched requests (avoiding rate limits) with offline disk caching (built-in free Google Translate + optional DeepL / OpenAI / Ollama).
+### 6. 📖 Offline Jisho Pro Dictionary (`Ctrl + K` Everywhere — `#kanji`, Multi-Radical Picker & Hán Việt)
+
+<img src="docs/screenshots/08-offline-jisho-dictionary.png" alt="Offline Jisho Pro Dictionary — 心配 #kanji breakdown with inline KanjiVG stroke animation, Sino-Vietnamese Hán Việt, Multi-Radical Picker, Compounds & Confusable Kanji" width="100%" />
+
+Inspired by **[Jisho.org](https://jisho.org/)** and supercharged **100% offline** across all bundled datasets — press **`Ctrl + K`** from any screen (Library, EPUB Reader, or VN Texthooker) to open instantly without losing your reading position:
+- **Jisho Hashtags & Wildcards**: Full support for `#kanji`, `#words`, `#sentences`, `#grammar`, `#common`, `#jlpt-n5`..`#jlpt-n1`, `#verb` / `#adj` / `#noun`, `#strokes:4`, and `*` / `?` wildcards (e.g. `心配 #kanji`, `*する #verb #jlpt-n4`).
+- **Signature `#kanji` Deep Breakdown Cards**: Searching `心配 #kanji` decomposes every Kanji (`心`, `配`) with an **inline KanjiVG animated stroke-order & trace-practice canvas**, **Sino-Vietnamese (`Âm Hán Việt`)**, clickable On/Kun readings, Kangxi radical & structural parts, **Common Compound Words** from 219k JMdict, and **visually confusable Kanji peers**.
+- **Interactive Multi-Radical Picker (`Bộ thủ`)**: Narrow down unknown Kanji by selecting 1+ radicals grouped by stroke count (1–17) — automatically dims impossible co-occurring radicals live (e.g. `酉` + `己` → `配`).
+- **Exclusive Sino-Vietnamese (`Hán Việt`) & Live Romaji Search**: Search directly by Vietnamese Hán Việt (`tâm phối` → surfaces `心配` + `心` & `配`), Romaji (`shinpai` → `しんぱい`), Kana, Kanji, or English — with visual **Tokyo Pitch Accent contours**, audio pronunciation, 1-click Vietnamese translation, and 1-click `+ Deck` / `+ Anki`.
+
+---
+
+### 7. More Immersion Features
+- **Resilient 4-Tier Vietnamese, English & Bilingual Translation**: Translate highlighted passages, dictionary meanings, or the entire visible page into `VI`, `EN`, or `VI + EN` with automatic source-language detection (`ja`/`en`) and a 4-tier free cascade (Google `gtx` → Google `clients5` → Microsoft Edge Neural → filtered MyMemory) plus offline disk caching & optional DeepL / OpenAI / Ollama.
 - **Japanese Neural Audio + Instant Stop (`⏹`)**: Anime-tuned female neural voice (`ja-JP-NanamiNeural`), native JapanesePod101 word studio audio, local **VOICEVOX**, Google JA TTS, offline Windows SAPI5, and floating Mini Audio Control Bar.
 - **Custom Backgrounds & Live2D Cubism 3/4 Companion**: Custom Image/GIF/Video wallpapers, ambient effects (Sakura, Rain, Starry Night), and interactive **Hibiki Live2D** with zero-delay 60fps Web Audio RMS lip-sync and custom `.zip` Live2D import.
 
@@ -140,6 +152,7 @@ Play Japanese Visual Novels directly alongside **Ttsu Grammar Reader** — no Ch
 
 | Shortcut / Control | Action |
 | :--- | :--- |
+| `Ctrl + K` *(global)* | Open / toggle **Offline Jisho Pro Dictionary** from anywhere (auto-fills highlighted text) |
 | `Shift + Click` *(default)* | Look up word & update the **pinned** lookup window in-place |
 | `Shift + Hover` *(toggle)* | Classic Yomitan hover-to-lookup mode |
 | `Write` / click Kanji badge | Open **KanjiVG Stroke Order, Trace Pad & Hán Việt Studio** |

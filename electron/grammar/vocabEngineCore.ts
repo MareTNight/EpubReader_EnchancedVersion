@@ -1,5 +1,13 @@
 import type { AnalyzePageSentenceInput, JlptLevel } from './types';
 import type { TokenizerLike } from './grammarEngineCore';
+import {
+  compileWildcardRegex,
+  matchesPosFilter,
+  toHiraganaNorm,
+  type JishoKanjiCompound,
+  type JishoSentenceHit,
+  type ParsedJishoQuery,
+} from './jishoSearchCore';
 
 export type RawVocabTuple = [
   string,
@@ -152,6 +160,7 @@ export class CoreVocabEngine {
   private entries: RawVocabTuple[] = [];
   private kanjiMap: Record<string, RawKanjiTuple> = {};
   private lookupIndex = new Map<string, number[]>();
+  private kanjiCompoundsCache = new Map<string, JishoKanjiCompound[]>();
   private meta: VocabDictionaryInfo = {
     loaded: false,
     title: '',
@@ -167,6 +176,7 @@ export class CoreVocabEngine {
     this.entries = parsed.entries;
     this.kanjiMap = parsed.kanji || {};
     this.lookupIndex = new Map<string, number[]>();
+    this.kanjiCompoundsCache.clear();
 
     const addKey = (k: string, idx: number) => {
       if (!k) return;
@@ -658,6 +668,285 @@ export class CoreVocabEngine {
       kanjiBreakdown: this.extractKanjiBreakdown(entry[1]),
       occurrences: [],
     }));
+  }
+
+  /**
+   * Returns high-frequency/common JMdict compound words containing `kanjiChar`
+   * (used on Jisho-style #kanji cards to show real usage like 心配, 安心, 中心 for 心).
+   */
+  getKanjiCompounds(kanjiChar: string, limit = 10): JishoKanjiCompound[] {
+    if (!this.meta.loaded || !kanjiChar) return [];
+    const cached = this.kanjiCompoundsCache.get(kanjiChar);
+    if (cached) return cached.slice(0, limit);
+    const scored: Array<{ score: number; entry: RawVocabTuple }> = [];
+
+    for (let i = 0; i < this.entries.length; i++) {
+      const e = this.entries[i];
+      const hw = e[1];
+      if (!hw || hw.length < 2 || hw.length > 6 || !hw.includes(kanjiChar)) continue;
+      if (!e[7] || !e[7][0]?.[1]?.length) continue;
+
+      const jlpt = normalizeJlpt(e[5]);
+      let score = 0;
+      if (e[4] === 1) score += 60; // Common word strongly preferred
+      score += (JLPT_SORT_WEIGHT[jlpt] || 0) * 14;
+      if (hw.length === 2) score += 16;
+      else if (hw.length === 3) score += 10;
+      if (hw.startsWith(kanjiChar)) score += 6;
+      if (e[8]?.length > 0) score += 8;
+
+      if (score >= 16) {
+        scored.push({ score, entry: e });
+      }
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    const seen = new Set<string>();
+    const out: JishoKanjiCompound[] = [];
+    for (const { entry } of scored) {
+      if (seen.has(entry[1])) continue;
+      seen.add(entry[1]);
+      out.push({
+        id: entry[0],
+        headword: entry[1],
+        reading: entry[2],
+        jlpt: normalizeJlpt(entry[5]),
+        common: entry[4] === 1,
+        pitch: entry[6] || [],
+        meaning: entry[7][0][1].slice(0, 3).join('; '),
+      });
+      if (out.length >= Math.max(limit, 14)) break;
+    }
+    this.kanjiCompoundsCache.set(kanjiChar, out);
+    return out.slice(0, limit);
+  }
+
+  /**
+   * Full Jisho Pro Word Search supporting:
+   * - Exact / prefix / substring across Kanji, Kana, Alt forms, Romaji->Hiragana, and English glosses
+   * - Jisho wildcards (* and ?)
+   * - Hashtag filters (#jlpt-n5..n1, #common, #verb/#adj/#noun/#adv/#exp)
+   * - Vietnamese Hán Việt cross-boost (e.g. searching "tâm phối" surfaces 心配!)
+   */
+  searchJishoWords(
+    parsed: ParsedJishoQuery,
+    hanVietBoostChars?: string[],
+    limit = 36
+  ): VocabEntryResult[] {
+    if (!this.meta.loaded) return [];
+    const term = parsed.cleanTerm;
+    const termLower = term.toLowerCase();
+    const hiraTerm = toHiraganaNorm(term);
+    const romajiKana = parsed.romajiKana;
+    const wildcardRe = parsed.hasWildcard ? compileWildcardRegex(hiraTerm) : null;
+    const romajiWildcardRe =
+      parsed.hasWildcard && romajiKana ? compileWildcardRegex(romajiKana) : null;
+
+    const hasFilters = Boolean(parsed.jlpt || parsed.commonOnly || parsed.posFilter);
+    if (!term && !hasFilters && (!hanVietBoostChars || hanVietBoostChars.length === 0)) {
+      return [];
+    }
+
+    const passesFilters = (e: RawVocabTuple): boolean => {
+      if (parsed.commonOnly && e[4] !== 1) return false;
+      if (parsed.jlpt && normalizeJlpt(e[5]) !== parsed.jlpt) return false;
+      if (parsed.posFilter && !matchesPosFilter(e[7], parsed.posFilter)) return false;
+      return true;
+    };
+
+    const scored: Array<{ score: number; entry: RawVocabTuple }> = [];
+    const seen = new Set<string>();
+
+    // Fast path: exact lookup index matches for Kanji/Kana/Romaji->Kana
+    if (term && !parsed.hasWildcard) {
+      const exactKeys = Array.from(new Set([term, hiraTerm, romajiKana].filter(Boolean)));
+      for (const key of exactKeys) {
+        const idxs = this.lookupIndex.get(key);
+        if (!idxs) continue;
+        for (const idx of idxs) {
+          const e = this.entries[idx];
+          if (seen.has(e[0]) || !passesFilters(e)) continue;
+          seen.add(e[0]);
+          let sc = e[1] === key ? 320 : e[2] === key ? 290 : 250;
+          if (e[4] === 1) sc += 45;
+          sc += (JLPT_SORT_WEIGHT[normalizeJlpt(e[5])] || 0) * 10;
+          if (e[8]?.length > 0) sc += 10;
+          scored.push({ score: sc, entry: e });
+        }
+      }
+    }
+
+    const hvPairSet = new Set(hanVietBoostChars || []);
+    const isAsciiEnglish = Boolean(term) && /^[a-z0-9\s'"-]+$/i.test(term) && !parsed.hasWildcard;
+    const wordBoundaryRe = isAsciiEnglish
+      ? new RegExp(`\\b${termLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i')
+      : null;
+
+    for (let i = 0; i < this.entries.length; i++) {
+      const e = this.entries[i];
+      if (seen.has(e[0]) || !passesFilters(e)) continue;
+
+      const hw = e[1];
+      const rd = e[2];
+      const rdHira = toHiraganaNorm(rd);
+      let sc = 0;
+
+      if (!term) {
+        // Filter-only browsing (e.g. #jlpt-n5 #verb)
+        sc = 50 + (e[4] === 1 ? 30 : 0) + (e[8]?.length > 0 ? 10 : 0);
+      } else if (wildcardRe || romajiWildcardRe) {
+        const hitHw = wildcardRe?.test(hw) || wildcardRe?.test(rdHira);
+        const hitRom = romajiWildcardRe?.test(rdHira);
+        if (hitHw || hitRom) sc = 180;
+      } else {
+        if (hw === term || rdHira === hiraTerm || (romajiKana && rdHira === romajiKana)) {
+          sc = 280;
+        } else if (
+          hw.startsWith(term) ||
+          rdHira.startsWith(hiraTerm) ||
+          (romajiKana && romajiKana.length >= 2 && rdHira.startsWith(romajiKana))
+        ) {
+          sc = 155;
+        } else if (
+          (term.length >= 2 && (hw.includes(term) || rdHira.includes(hiraTerm))) ||
+          (romajiKana && romajiKana.length >= 3 && rdHira.includes(romajiKana)) ||
+          (term.length === 1 && KANJI_RE.test(term) && hw.includes(term))
+        ) {
+          sc = 95;
+        }
+
+        // English gloss search
+        if (sc < 140 && isAsciiEnglish) {
+          for (let sIdx = 0; sIdx < e[7].length; sIdx++) {
+            const glosses = e[7][sIdx][1];
+            const senseWeight = sIdx === 0 ? 18 : 0;
+            for (const g of glosses) {
+              const gl = g.toLowerCase();
+              if (gl === termLower || gl === `to ${termLower}`) {
+                sc = Math.max(sc, 240 + senseWeight);
+              } else if (wordBoundaryRe && wordBoundaryRe.test(gl)) {
+                sc = Math.max(sc, 145 + senseWeight);
+              } else if (termLower.length >= 4 && gl.includes(termLower)) {
+                sc = Math.max(sc, 75);
+              }
+            }
+          }
+        }
+
+        // Hán Việt multi-character boost (e.g. "tâm phối" -> 心 + 配 -> surfaces 心配!)
+        if (hvPairSet.size >= 2 && KANJI_RE.test(hw)) {
+          let hitChars = 0;
+          const used = new Set<string>();
+          for (const ch of hw) {
+            if (hvPairSet.has(ch) && !used.has(ch)) {
+              used.add(ch);
+              hitChars++;
+            }
+          }
+          if (hitChars >= 2) {
+            sc = Math.max(sc, 210 + hitChars * 25);
+          }
+        }
+      }
+
+      if (sc > 0) {
+        if (e[4] === 1) sc += 38;
+        sc += (JLPT_SORT_WEIGHT[normalizeJlpt(e[5])] || 0) * 8;
+        if (e[8]?.length > 0) sc += 8;
+        if (hw.length <= 4) sc += 4;
+        seen.add(e[0]);
+        scored.push({ score: sc, entry: e });
+        if (!term && scored.length >= 250) break;
+      }
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, limit).map(({ entry }) => ({
+      id: entry[0],
+      headword: entry[1],
+      reading: entry[2],
+      jlpt: normalizeJlpt(entry[5]),
+      common: entry[4] === 1,
+      pitch: entry[6],
+      senses: entry[7].map(([pos, glosses]) => ({ pos, glosses })),
+      examples: this.resolveExamples(entry),
+      kanjiBreakdown: this.extractKanjiBreakdown(entry[1]),
+      occurrences: [],
+    }));
+  }
+
+  /**
+   * Searches across all bundled Tatoeba bilingual example sentences
+   * by Japanese text, Romaji->Hiragana reading, or English words.
+   */
+  searchJishoSentences(parsed: ParsedJishoQuery, limit = 25): JishoSentenceHit[] {
+    if (!this.meta.loaded) return [];
+    const term = parsed.cleanTerm.replace(/[*?＊？]/g, '').trim();
+    if (!term && !parsed.jlpt) return [];
+
+    const termLower = term.toLowerCase();
+    const romajiKana = parsed.romajiKana.replace(/[*?＊？]/g, '').trim();
+    const hits: Array<{ score: number; item: JishoSentenceHit }> = [];
+    const seenJp = new Set<string>();
+
+    for (let i = 0; i < this.entries.length; i++) {
+      const e = this.entries[i];
+      if (!e[8] || e[8].length === 0) continue;
+      const jlpt = normalizeJlpt(e[5]);
+      if (parsed.jlpt && jlpt !== parsed.jlpt) continue;
+
+      const entryMatchesTerm =
+        Boolean(term) &&
+        (e[1] === term ||
+          e[2] === term ||
+          (romajiKana && e[2] === romajiKana));
+
+      for (const ex of e[8]) {
+        const jp = ex[0];
+        const en = ex[1];
+        if (!jp || seenJp.has(jp)) continue;
+
+        let score = 0;
+        let highlight = ex[2] || e[1];
+
+        if (!term) {
+          score = 40 + (e[4] === 1 ? 20 : 0);
+        } else if (entryMatchesTerm) {
+          score = 160;
+          highlight = e[1];
+        } else if (jp.includes(term)) {
+          score = 135;
+          highlight = term;
+        } else if (romajiKana && romajiKana.length >= 2 && jp.includes(romajiKana)) {
+          score = 115;
+          highlight = romajiKana;
+        } else if (termLower.length >= 3 && en && en.toLowerCase().includes(termLower)) {
+          score = 90;
+        }
+
+        if (score > 0) {
+          if (e[4] === 1) score += 15;
+          if (jp.length >= 10 && jp.length <= 42) score += 10;
+          seenJp.add(jp);
+          hits.push({
+            score,
+            item: {
+              jp,
+              en,
+              highlightTerm: highlight,
+              headword: e[1],
+              reading: e[2],
+              jlpt,
+            },
+          });
+          if (hits.length >= 140) break;
+        }
+      }
+      if (hits.length >= 140) break;
+    }
+
+    hits.sort((a, b) => b.score - a.score);
+    return hits.slice(0, limit).map((h) => h.item);
   }
 
   /**

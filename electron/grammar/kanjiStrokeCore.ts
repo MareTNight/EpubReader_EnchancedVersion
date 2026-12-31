@@ -1,4 +1,14 @@
 import type { CoreVocabEngine } from './vocabEngineCore';
+import {
+  stripVietnameseDiacritics,
+  toHiraganaNorm,
+  type JishoKanjiCard,
+  type JishoRadicalGroup,
+  type JishoRadicalItem,
+  type JishoRadicalKanjiHit,
+  type JishoRadicalMatchResult,
+  type ParsedJishoQuery,
+} from './jishoSearchCore';
 
 export interface RawKanjiVgEntry {
   /** Ordered KanjiVG SVG path `d` strings (109x109 viewBox) */
@@ -343,15 +353,79 @@ const RADICAL_NAMES: Record<string, [string, string]> = {
 };
 
 const KANA_RE = /^[\u3040-\u30FF]$/;
+const KANJI_CHAR_RE = /[\u4E00-\u9FFF\u3400-\u4DBF]/;
 const TARGET_CHAR_RE = /[\u3041-\u3096\u30A1-\u30FA\u4E00-\u9FFF\u3400-\u4DBF]/;
+
+const JLPT_KANJI_RANK: Record<string, number> = {
+  N5: 5,
+  N4: 4,
+  N3: 3,
+  N2: 2,
+  N1: 1,
+  other: 0,
+};
+
+// Explicit stroke counts for Kangxi radical variants & shapes not listed as standalone KanjiVG entries
+const RADICAL_STROKE_OVERRIDE: Record<string, number> = {
+  一: 1, 丨: 1, 丶: 1, 丿: 1, 乙: 1, 亅: 1,
+  二: 2, 亠: 2, 人: 2, 亻: 2, 儿: 2, 入: 2, 八: 2, 冂: 2, 冖: 2, 冫: 2,
+  几: 2, 凵: 2, 刀: 2, 刂: 2, 力: 2, 勹: 2, 匕: 2, 匚: 2, 十: 2, 卜: 2, 卩: 2, 厂: 2, 厶: 2, 又: 2,
+  口: 3, 囗: 3, 土: 3, 士: 3, 夂: 3, 夕: 3, 大: 3, 女: 3, 子: 3, 宀: 3, 寸: 3, 小: 3,
+  尢: 3, 尸: 3, 山: 3, 川: 3, 巛: 3, 工: 3, 己: 3, 巾: 3, 干: 3, 幺: 3, 广: 3, 廴: 3,
+  廾: 3, 弋: 3, 弓: 3, 彐: 3, 彡: 3, 彳: 3, 忄: 3, 扌: 3, 氵: 3, 犭: 3, 艹: 3, 辶: 3, 阝: 3,
+  心: 4, 㣺: 4, 戈: 4, 戸: 4, 戶: 4, 手: 4, 支: 4, 攵: 4, 文: 4, 斗: 4, 斤: 4, 方: 4, 无: 4,
+  日: 4, 曰: 4, 月: 4, 木: 4, 欠: 4, 止: 4, 歹: 4, 殳: 4, 母: 4, 比: 4, 毛: 4, 氏: 4, 气: 4,
+  水: 4, 火: 4, 灬: 4, 爪: 4, 爫: 4, 父: 4, 爻: 4, 片: 4, 牙: 4, 牛: 4, 牜: 4, 犬: 4, 王: 4, 礻: 4,
+  玄: 5, 玉: 5, 瓜: 5, 瓦: 5, 甘: 5, 生: 5, 用: 5, 田: 5, 疋: 5, 疒: 5, 癶: 5, 白: 5,
+  皮: 5, 皿: 5, 目: 5, 矛: 5, 矢: 5, 石: 5, 示: 5, 禾: 5, 穴: 5, 立: 5, 罒: 5, 衤: 5,
+  竹: 6, '⺮': 6, 米: 6, 糸: 6, 缶: 6, 网: 6, 羊: 6, 羽: 6, 老: 6, 而: 6, 耒: 6, 耳: 6,
+  肉: 6, 臣: 6, 自: 6, 至: 6, 臼: 6, 舌: 6, 舟: 6, 艮: 6, 色: 6, 艸: 6, 虍: 6, 虫: 6, 血: 6, 行: 6, 衣: 6, 西: 6,
+  見: 7, 角: 7, 言: 7, 谷: 7, 豆: 7, 豕: 7, 貝: 7, 赤: 7, 走: 7, 足: 7, 身: 7, 車: 7, 辛: 7,
+  辰: 7, 辵: 7, 邑: 7, 酉: 7, 釆: 7, 里: 7, 麦: 7,
+  金: 8, 長: 8, 門: 8, 阜: 8, 隶: 8, 隹: 8, 雨: 8, 青: 8, 非: 8, 飠: 8,
+  面: 9, 革: 9, 韋: 9, 音: 9, 頁: 9, 風: 9, 飛: 9, 食: 9, 首: 9, 香: 9,
+  馬: 10, 骨: 10, 高: 10, 髟: 10, 鬥: 10, 鬼: 10, 竜: 10,
+  魚: 11, 鳥: 11, 鹿: 11, 麻: 11, 黄: 11, 黒: 11,
+  歯: 12,
+};
 
 export class CoreKanjiStrokeEngine {
   private entries: Record<string, RawKanjiVgEntry> = {};
   private loaded = false;
+  private radicalToKanji = new Map<string, Set<string>>();
+  private kanjiToRadicals = new Map<string, Set<string>>();
+  private cachedRadicalCatalog: JishoRadicalGroup[] | null = null;
 
   loadParsedBundle(bundle: RawKanjiVgBundle): void {
     this.entries = bundle.entries || {};
     this.loaded = true;
+    this.buildRadicalIndex();
+  }
+
+  private buildRadicalIndex(): void {
+    this.radicalToKanji.clear();
+    this.kanjiToRadicals.clear();
+    this.cachedRadicalCatalog = null;
+
+    for (const [ch, rec] of Object.entries(this.entries)) {
+      if (!KANJI_CHAR_RE.test(ch) || !rec.s?.length) continue;
+      const rads = new Set<string>();
+      if (rec.r && RADICAL_NAMES[rec.r]) rads.add(rec.r);
+      if (RADICAL_NAMES[ch]) rads.add(ch);
+      for (const p of rec.p || []) {
+        if (RADICAL_NAMES[p]) rads.add(p);
+      }
+      if (rads.size === 0) continue;
+      this.kanjiToRadicals.set(ch, rads);
+      for (const r of rads) {
+        let bucket = this.radicalToKanji.get(r);
+        if (!bucket) {
+          bucket = new Set<string>();
+          this.radicalToKanji.set(r, bucket);
+        }
+        bucket.add(ch);
+      }
+    }
   }
 
   isLoaded(): boolean {
@@ -508,5 +582,339 @@ export class CoreKanjiStrokeEngine {
       if (info) out.push(info);
     }
     return out;
+  }
+
+  /**
+   * Returns all Kangxi radicals & common KanjiVG components grouped by stroke count (1-17)
+   * to power the offline Jisho-style Multi-Radical Picker.
+   */
+  getRadicalCatalog(): JishoRadicalGroup[] {
+    if (this.cachedRadicalCatalog) return this.cachedRadicalCatalog;
+
+    const groups = new Map<number, JishoRadicalItem[]>();
+    for (const [rad, [nameVi, nameEn]] of Object.entries(RADICAL_NAMES)) {
+      const bucket = this.radicalToKanji.get(rad);
+      if (!bucket || bucket.size === 0) continue;
+      const strokes =
+        RADICAL_STROKE_OVERRIDE[rad] ??
+        this.entries[rad]?.s?.length ??
+        0;
+      if (strokes <= 0 || strokes > 17) continue;
+
+      let list = groups.get(strokes);
+      if (!list) {
+        list = [];
+        groups.set(strokes, list);
+      }
+      list.push({
+        char: rad,
+        strokes,
+        nameVi,
+        nameEn,
+        count: bucket.size,
+      });
+    }
+
+    const result: JishoRadicalGroup[] = Array.from(groups.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([strokes, radicals]) => ({
+        strokes,
+        radicals: radicals.sort((a, b) => b.count - a.count),
+      }));
+
+    this.cachedRadicalCatalog = result;
+    return result;
+  }
+
+  /**
+   * Jisho-style Multi-Radical Narrowing:
+   * Intersects Kanji containing ALL selected radicals and computes the remaining
+   * co-occurring radicals so impossible radicals can be dimmed live.
+   */
+  findKanjiByRadicals(
+    selectedRadicals: string[],
+    vocabEngine?: CoreVocabEngine
+  ): JishoRadicalMatchResult {
+    const cleanSelected = Array.from(
+      new Set((selectedRadicals || []).filter((r) => this.radicalToKanji.has(r)))
+    );
+
+    if (cleanSelected.length === 0) {
+      return {
+        selectedRadicals: [],
+        kanji: [],
+        availableRadicals: Array.from(this.radicalToKanji.keys()),
+        totalCount: 0,
+      };
+    }
+
+    // Start from smallest set for speed
+    const sets = cleanSelected
+      .map((r) => this.radicalToKanji.get(r)!)
+      .sort((a, b) => a.size - b.size);
+
+    const matchedChars: string[] = [];
+    for (const ch of sets[0]) {
+      let ok = true;
+      for (let i = 1; i < sets.length; i++) {
+        if (!sets[i].has(ch)) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) matchedChars.push(ch);
+    }
+
+    const availableSet = new Set<string>(cleanSelected);
+    for (const ch of matchedChars) {
+      const rads = this.kanjiToRadicals.get(ch);
+      if (!rads) continue;
+      for (const r of rads) availableSet.add(r);
+    }
+
+    const hits: JishoRadicalKanjiHit[] = matchedChars.map((ch) => {
+      const rec = this.entries[ch];
+      const kd = vocabEngine?.getKanjiDetail(ch);
+      return {
+        char: ch,
+        strokes: rec?.s?.length || kd?.strokes || 0,
+        jlpt: kd?.jlpt || 'other',
+        hanViet: rec?.hv || '',
+        meaning: kd?.meanings?.slice(0, 2).join(', ') || '',
+      };
+    });
+
+    hits.sort((a, b) => {
+      const ja = JLPT_KANJI_RANK[a.jlpt] || 0;
+      const jb = JLPT_KANJI_RANK[b.jlpt] || 0;
+      if (a.strokes !== b.strokes) return a.strokes - b.strokes;
+      if (jb !== ja) return jb - ja;
+      return a.char.localeCompare(b.char);
+    });
+
+    return {
+      selectedRadicals: cleanSelected,
+      kanji: hits.slice(0, 240),
+      availableRadicals: Array.from(availableSet),
+      totalCount: hits.length,
+    };
+  }
+
+  /**
+   * Builds a rich Jisho-grade Kanji card combining KanjiVG stroke order, Hán Việt,
+   * Kangxi radical/parts, visually confusable peers, AND top JMdict compound words.
+   */
+  getKanjiCard(
+    ch: string,
+    vocabEngine?: CoreVocabEngine,
+    matchedBy: JishoKanjiCard['matchedBy'] = 'char'
+  ): JishoKanjiCard | null {
+    const base = this.lookupChar(ch, vocabEngine);
+    if (!base) return null;
+    const compounds = vocabEngine ? vocabEngine.getKanjiCompounds(ch, 10) : [];
+    return {
+      ...base,
+      compounds,
+      matchedBy,
+    };
+  }
+
+  /**
+   * Unified Jisho `#kanji` Search:
+   *  1) Explicit Kanji characters in query (e.g. "心配 #kanji" -> 心, 配 in exact order!)
+   *  2) Vietnamese Hán Việt search (diacritic-insensitive, single or multi-word like "tâm phối")
+   *  3) On/Kun readings (Kana or Romaji, e.g. "kokoro", "しん")
+   *  4) English meanings (e.g. "heart", "distribute")
+   *  5) Filter-only browsing (#kanji #jlpt-n4, #kanji #strokes:4)
+   */
+  searchKanjiJisho(
+    parsed: ParsedJishoQuery,
+    vocabEngine?: CoreVocabEngine,
+    fallbackWordKanji?: string[],
+    limit = 20
+  ): { cards: JishoKanjiCard[]; matchedHanVietChars: string[] } {
+    if (!this.loaded) return { cards: [], matchedHanVietChars: [] };
+
+    const term = parsed.cleanTerm;
+    const explicitKanji: string[] = [];
+    const seenExplicit = new Set<string>();
+    for (const ch of Array.from(term)) {
+      if (KANJI_CHAR_RE.test(ch) && !seenExplicit.has(ch)) {
+        seenExplicit.add(ch);
+        explicitKanji.push(ch);
+      }
+    }
+
+    // 1. Explicit Kanji characters in query (exact Jisho "心配 #kanji" behavior!)
+    if (explicitKanji.length > 0) {
+      const cards: JishoKanjiCard[] = [];
+      for (const ch of explicitKanji) {
+        const card = this.getKanjiCard(ch, vocabEngine, 'char');
+        if (!card) continue;
+        if (parsed.jlpt && card.jlpt !== parsed.jlpt) continue;
+        if (parsed.strokeFilter && card.strokeCount !== parsed.strokeFilter) continue;
+        cards.push(card);
+        if (cards.length >= limit) break;
+      }
+      return { cards, matchedHanVietChars: [] };
+    }
+
+    // 2. Empty text term -> Filter-only Kanji browse (e.g. "#kanji #jlpt-n5" or "#kanji #strokes:4")
+    if (!term) {
+      if (!parsed.jlpt && !parsed.strokeFilter && parsed.mode !== 'kanji') {
+        return { cards: [], matchedHanVietChars: [] };
+      }
+      const candidates: Array<{ ch: string; rank: number; strokes: number }> = [];
+      for (const [ch, rec] of Object.entries(this.entries)) {
+        if (!KANJI_CHAR_RE.test(ch) || !rec.s?.length) continue;
+        const kd = vocabEngine?.getKanjiDetail(ch);
+        const jlpt = kd?.jlpt || 'other';
+        if (parsed.jlpt && jlpt !== parsed.jlpt) continue;
+        if (parsed.strokeFilter && rec.s.length !== parsed.strokeFilter) continue;
+        if (!parsed.jlpt && !parsed.strokeFilter && jlpt === 'other') continue;
+        candidates.push({
+          ch,
+          rank: JLPT_KANJI_RANK[jlpt] || 0,
+          strokes: rec.s.length,
+        });
+      }
+      candidates.sort((a, b) => {
+        if (b.rank !== a.rank) return b.rank - a.rank;
+        return a.strokes - b.strokes;
+      });
+      const cards: JishoKanjiCard[] = [];
+      for (const item of candidates.slice(0, limit)) {
+        const card = this.getKanjiCard(item.ch, vocabEngine, 'filter');
+        if (card) cards.push(card);
+      }
+      return { cards, matchedHanVietChars: [] };
+    }
+
+    // 3. Semantic / Hán Việt / Reading / English search across all Kanji
+    const termLower = term.toLowerCase();
+    const termNoDiacritics = stripVietnameseDiacritics(term);
+    const hvTokensRaw = termLower.split(/[\s,;/-]+/).filter((t) => t.length >= 2);
+    const hvTokensNorm = termNoDiacritics.split(/[\s,;/-]+/).filter((t) => t.length >= 2);
+    const readingNeedle = toHiraganaNorm(parsed.romajiKana || term).replace(/[*?＊？\s]/g, '');
+
+    const scored: Array<{
+      ch: string;
+      score: number;
+      matchedBy: JishoKanjiCard['matchedBy'];
+      isHv: boolean;
+    }> = [];
+
+    for (const [ch, rec] of Object.entries(this.entries)) {
+      if (!KANJI_CHAR_RE.test(ch) || !rec.s?.length) continue;
+      if (parsed.strokeFilter && rec.s.length !== parsed.strokeFilter) continue;
+
+      const kd = vocabEngine?.getKanjiDetail(ch);
+      const jlpt = kd?.jlpt || 'other';
+      if (parsed.jlpt && jlpt !== parsed.jlpt) continue;
+
+      let score = 0;
+      let matchedBy: JishoKanjiCard['matchedBy'] = 'meaning';
+      let isHv = false;
+
+      // 3a. Vietnamese Hán Việt match (unique feature!)
+      if (rec.hv) {
+        const hvParts = rec.hv.split(/[,/]/).map((p) => p.trim()).filter(Boolean);
+        for (const hp of hvParts) {
+          const hpLower = hp.toLowerCase();
+          const hpNorm = stripVietnameseDiacritics(hp);
+          if (hpLower === termLower) {
+            score = Math.max(score, 160);
+            matchedBy = 'hanviet';
+            isHv = true;
+          } else if (hpNorm === termNoDiacritics && termNoDiacritics.length >= 2) {
+            score = Math.max(score, 130);
+            matchedBy = 'hanviet';
+            isHv = true;
+          } else if (hvTokensRaw.length > 1 && hvTokensRaw.includes(hpLower)) {
+            score = Math.max(score, 125);
+            matchedBy = 'hanviet';
+            isHv = true;
+          } else if (hvTokensNorm.length > 1 && hvTokensNorm.includes(hpNorm)) {
+            score = Math.max(score, 105);
+            matchedBy = 'hanviet';
+            isHv = true;
+          }
+        }
+      }
+
+      // 3b. On'yomi / Kun'yomi reading match
+      if (kd && readingNeedle && /^[\u3040-\u309Fー]+$/.test(readingNeedle)) {
+        const readings = [...(kd.on || '').split(/[、,\s]+/), ...(kd.kun || '').split(/[、,\s]+/)]
+          .map((r) => toHiraganaNorm(r.replace(/[-.()]/g, '').trim()))
+          .filter(Boolean);
+        for (const r of readings) {
+          if (r === readingNeedle) {
+            score = Math.max(score, 135);
+            matchedBy = 'reading';
+          } else if (r.startsWith(readingNeedle) && readingNeedle.length >= 2) {
+            score = Math.max(score, 85);
+            matchedBy = 'reading';
+          }
+        }
+      }
+
+      // 3c. English meaning match
+      if (kd?.meanings?.length && /^[a-z0-9\s'-]+$/i.test(term)) {
+        for (const m of kd.meanings) {
+          const ml = m.toLowerCase();
+          if (ml === termLower) {
+            score = Math.max(score, 145);
+            matchedBy = 'meaning';
+          } else if (
+            termLower.length >= 3 &&
+            new RegExp(`\\b${termLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(ml)
+          ) {
+            score = Math.max(score, 100);
+            matchedBy = 'meaning';
+          } else if (termLower.length >= 4 && ml.includes(termLower)) {
+            score = Math.max(score, 55);
+            matchedBy = 'meaning';
+          }
+        }
+      }
+
+      if (score > 0) {
+        score += (JLPT_KANJI_RANK[jlpt] || 0) * 6;
+        if (rec.s.length <= 16) score += 2;
+        scored.push({ ch, score, matchedBy, isHv });
+      }
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    const matchedHanVietChars = scored
+      .filter((s) => s.isHv)
+      .slice(0, 12)
+      .map((s) => s.ch);
+
+    const cards: JishoKanjiCard[] = [];
+    const seenCard = new Set<string>();
+    for (const item of scored.slice(0, limit)) {
+      const card = this.getKanjiCard(item.ch, vocabEngine, item.matchedBy);
+      if (card) {
+        cards.push(card);
+        seenCard.add(item.ch);
+      }
+    }
+
+    // 4. Jisho sidebar enrichment: if we have room and words contained relevant Kanji, append them
+    if (cards.length < 6 && fallbackWordKanji && fallbackWordKanji.length > 0 && parsed.mode !== 'kanji') {
+      for (const ch of fallbackWordKanji) {
+        if (seenCard.has(ch) || !KANJI_CHAR_RE.test(ch)) continue;
+        const card = this.getKanjiCard(ch, vocabEngine, 'word');
+        if (!card) continue;
+        if (parsed.jlpt && card.jlpt !== parsed.jlpt) continue;
+        if (parsed.strokeFilter && card.strokeCount !== parsed.strokeFilter) continue;
+        seenCard.add(ch);
+        cards.push(card);
+        if (cards.length >= 10) break;
+      }
+    }
+
+    return { cards, matchedHanVietChars };
   }
 }

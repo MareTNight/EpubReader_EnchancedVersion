@@ -617,6 +617,14 @@ function registerIpcHandlers(): void {
   ipcMain.handle('kanji:lookupWriting', (_e, word: string) =>
     callWorker('lookupKanjiWriting', { word })
   );
+  ipcMain.handle('dict:jishoSearch', (_e, query: string) =>
+    callWorker('jishoSearch', { query })
+  );
+  ipcMain.handle('dict:radicalCatalog', () => callWorker('getRadicalCatalog'));
+  ipcMain.handle('dict:kanjiByRadicals', (_e, radicals: string[]) =>
+    callWorker('findKanjiByRadicals', { radicals })
+  );
+  ipcMain.handle('dict:kanjiCard', (_e, char: string) => callWorker('getKanjiCard', { char }));
   ipcMain.handle(
     'grammar:extractCollocations',
     (

@@ -56,6 +56,10 @@ export const TranslationTab: React.FC<TranslationTabProps> = ({
   };
 
   useEffect(() => {
+    setErrorMsg(null);
+  }, [paragraphs, targetLang]);
+
+  useEffect(() => {
     if (requestedPassage && requestedPassage.trim()) {
       translateOne(requestedPassage, targetLang);
     }
@@ -186,8 +190,19 @@ export const TranslationTab: React.FC<TranslationTabProps> = ({
 
         {errorMsg && (
           <div className="translate-error-box">
-            {t('translationErrorPrefix')}
-            {errorMsg}
+            <div>
+              {t('translationErrorPrefix')}
+              {errorMsg}
+            </div>
+            <button
+              type="button"
+              className="btn btn-subtle btn-xs"
+              style={{ marginTop: 6 }}
+              onClick={handleTranslateAll}
+              disabled={busyAll}
+            >
+              {isVi ? 'Thử lại' : 'Retry'}
+            </button>
           </div>
         )}
       </div>

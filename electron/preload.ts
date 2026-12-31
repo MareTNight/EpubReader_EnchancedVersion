@@ -100,6 +100,10 @@ const desktopApi = {
   buildSentenceFurigana: (sentence: string, targetWord?: string, targetReading?: string) =>
     ipcRenderer.invoke('grammar:buildFurigana', sentence, targetWord, targetReading),
   lookupKanjiWriting: (word: string) => ipcRenderer.invoke('kanji:lookupWriting', word),
+  jishoSearch: (query: string) => ipcRenderer.invoke('dict:jishoSearch', query),
+  getRadicalCatalog: () => ipcRenderer.invoke('dict:radicalCatalog'),
+  findKanjiByRadicals: (radicals: string[]) => ipcRenderer.invoke('dict:kanjiByRadicals', radicals),
+  getKanjiCard: (char: string) => ipcRenderer.invoke('dict:kanjiCard', char),
   extractGrammarCollocations: (
     examples: Array<{ jp: string; en?: string; highlight?: string }>,
     headword: string

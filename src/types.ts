@@ -606,6 +606,92 @@ export interface GrammarCollocationItem {
   exampleEn: string;
 }
 
+export type JishoQueryMode = 'all' | 'words' | 'kanji' | 'sentences' | 'grammar';
+export type JishoPosFilter = 'verb' | 'adj' | 'noun' | 'adv' | 'exp';
+
+export interface ParsedJishoQuery {
+  raw: string;
+  cleanTerm: string;
+  romajiKana: string;
+  mode: JishoQueryMode;
+  jlpt: JlptLevel | null;
+  commonOnly: boolean;
+  posFilter: JishoPosFilter | null;
+  strokeFilter: number | null;
+  hasWildcard: boolean;
+  hashtags: string[];
+}
+
+export interface JishoKanjiCompound {
+  id: string;
+  headword: string;
+  reading: string;
+  jlpt: JlptLevel;
+  common: boolean;
+  pitch: number[];
+  meaning: string;
+}
+
+export interface JishoKanjiCard extends KanjiWritingInfo {
+  compounds: JishoKanjiCompound[];
+  matchedBy?: 'char' | 'hanviet' | 'reading' | 'meaning' | 'radical' | 'filter' | 'word';
+}
+
+export interface JishoSentenceHit {
+  jp: string;
+  en: string;
+  highlightTerm: string;
+  headword: string;
+  reading: string;
+  jlpt: JlptLevel;
+}
+
+export interface JishoRadicalItem {
+  char: string;
+  strokes: number;
+  nameVi: string;
+  nameEn: string;
+  count: number;
+}
+
+export interface JishoRadicalGroup {
+  strokes: number;
+  radicals: JishoRadicalItem[];
+}
+
+export interface JishoRadicalKanjiHit {
+  char: string;
+  strokes: number;
+  jlpt: string;
+  hanViet: string;
+  meaning: string;
+}
+
+export interface JishoRadicalMatchResult {
+  selectedRadicals: string[];
+  kanji: JishoRadicalKanjiHit[];
+  availableRadicals: string[];
+  totalCount: number;
+}
+
+export interface JishoGrammarHit {
+  key: string;
+  headword: string;
+  reading: string;
+  jlpt: JlptLevel;
+  shortMeaning: string;
+  sources: string[];
+}
+
+export interface JishoSearchResponse {
+  parsed: ParsedJishoQuery;
+  words: VocabEntryResult[];
+  kanji: JishoKanjiCard[];
+  sentences: JishoSentenceHit[];
+  grammar: JishoGrammarHit[];
+  elapsedMs: number;
+}
+
 export interface DesktopApi {
   getLibrary: () => Promise<BookMeta[]>;
   addBookFromPath: (filePath: string) => Promise<BookMeta>;
@@ -778,6 +864,10 @@ export interface DesktopApi {
     targetReading?: string
   ) => Promise<{ rubyHtml: string; ankiBracket: string }>;
   lookupKanjiWriting: (word: string) => Promise<KanjiWritingInfo[]>;
+  jishoSearch: (query: string) => Promise<JishoSearchResponse>;
+  getRadicalCatalog: () => Promise<JishoRadicalGroup[]>;
+  findKanjiByRadicals: (radicals: string[]) => Promise<JishoRadicalMatchResult>;
+  getKanjiCard: (char: string) => Promise<JishoKanjiCard | null>;
   extractGrammarCollocations: (
     examples: Array<{ jp: string; en?: string; highlight?: string }>,
     headword: string
