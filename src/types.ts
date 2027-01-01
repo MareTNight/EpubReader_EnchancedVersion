@@ -74,6 +74,115 @@ export interface AppSettings {
   activeDeckId: string;
   ankiConnect?: AnkiConnectSettings;
   vnSettings?: VnTexthookerSettings;
+  videoStudioSettings?: VideoStudioSettings;
+}
+
+export interface VideoStudioSettings {
+  homeUrl: string;
+  adPopupGuard: boolean;
+  subFontSize: number;
+  subBgOpacity: number;
+  subBottomPct: number;
+  showFurigana: boolean;
+  hideNonDialogueStyles: boolean;
+  autoPauseOnLookup: boolean;
+  autoPauseMode: 'off' | 'end' | 'start';
+  condensedMode: boolean;
+  condensedMinGapMs: number;
+  fastForwardGaps: boolean;
+  fastForwardRate: number;
+  lookupMode: 'click' | 'shift-click' | 'shift-hover';
+  audioPadBeforeMs: number;
+  audioPadAfterMs: number;
+  defaultSentenceAudioSource: 'clip' | 'tts';
+  ffmpegPath: string;
+}
+
+export interface SubtitleCue {
+  id: number;
+  startMs: number;
+  endMs: number;
+  text: string;
+  style?: string;
+  layer?: number;
+}
+
+export interface ParsedSubtitleTrack {
+  format: 'srt' | 'ass' | 'ssa' | 'vtt';
+  fileName: string;
+  encoding: string;
+  cues: SubtitleCue[];
+  styles: string[];
+  totalRawLines: number;
+}
+
+export interface KitsunekkoAnimeEntry {
+  name: string;
+  dirParam: string;
+  url: string;
+}
+
+export interface KitsunekkoFileEntry {
+  name: string;
+  href: string;
+  url: string;
+  ext: 'srt' | 'ass' | 'ssa' | 'vtt' | 'zip' | 'rar' | '7z' | 'other';
+  sizeText?: string;
+  dateText?: string;
+  isDir?: boolean;
+  dirParam?: string;
+}
+
+export interface KitsunekkoZipEntryInfo {
+  entryPath: string;
+  name: string;
+  ext: 'srt' | 'ass' | 'ssa' | 'vtt';
+}
+
+export type KitsunekkoDownloadResult =
+  | { kind: 'track'; track: ParsedSubtitleTrack; sourceUrl: string }
+  | {
+      kind: 'zip';
+      zipCacheKey: string;
+      fileName: string;
+      sourceUrl: string;
+      entries: KitsunekkoZipEntryInfo[];
+    }
+  | { kind: 'unsupported-archive'; fileName: string; ext: string; sourceUrl: string };
+
+export interface LocalMediaRegistration {
+  token: string;
+  streamUrl: string;
+  fileName: string;
+  filePath: string;
+  size: number;
+  mimeType: string;
+  nearbySubtitles: Array<{ fileName: string; filePath: string; ext: string }>;
+}
+
+export interface WebVideoHeartbeat {
+  hasVideo: boolean;
+  currentTime: number;
+  duration: number;
+  paused: boolean;
+  ended: boolean;
+  playbackRate: number;
+  muted: boolean;
+  volume: number;
+  readyState: number;
+  videoWidth: number;
+  videoHeight: number;
+  frameUrl: string;
+  isTopFrame: boolean;
+  rect: { x: number; y: number; width: number; height: number };
+  playerRect?: { x: number; y: number; width: number; height: number; visible: boolean } | null;
+  ts: number;
+}
+
+export interface FfmpegDetectResult {
+  found: boolean;
+  ffmpegPath: string;
+  version?: string;
 }
 
 export interface VnRegexRule {
@@ -841,6 +950,9 @@ export interface DesktopApi {
     bookTitle?: string;
     notes?: string;
     screenshotBase64?: string;
+    customSentenceAudioBase64?: string;
+    customSentenceAudioExt?: 'wav' | 'webm' | 'mp3';
+    skipSentenceAudio?: boolean;
     tags?: string[];
   }) => Promise<AnkiPushResult>;
   ankiSyncCards: (opts: { deckId?: string; cardIds?: string[] }) => Promise<AnkiBatchPushResult>;
@@ -940,6 +1052,65 @@ export interface DesktopApi {
     cb: (payload: { threads: VnHookThread[]; selectedThreadKey: string | null }) => void
   ) => () => void;
   onVnStatus: (cb: (status: VnAttachedStatus) => void) => () => void;
+
+  // Anime & Video Immersion Studio
+  asbOpenLocalMediaDialog: () => Promise<LocalMediaRegistration | null>;
+  asbRegisterLocalMediaPath: (filePath: string) => Promise<LocalMediaRegistration>;
+  getPathForFile?: (file: File) => string;
+  asbOpenSubtitleDialog: () => Promise<KitsunekkoDownloadResult | null>;
+  asbLoadSubtitlePath: (filePath: string) => Promise<KitsunekkoDownloadResult>;
+  asbParseSubtitleBuffer: (
+    fileName: string,
+    buffer: ArrayBuffer
+  ) => Promise<KitsunekkoDownloadResult>;
+  asbExtractZipSubtitle: (zipCacheKey: string, entryPath: string) => Promise<ParsedSubtitleTrack>;
+  asbKitsunekkoIndex: (forceRefresh?: boolean) => Promise<{
+    entries: KitsunekkoAnimeEntry[];
+    fromCache: boolean;
+    fetchedAt: number;
+  }>;
+  asbKitsunekkoListFolder: (dirParam: string) => Promise<KitsunekkoFileEntry[]>;
+  asbKitsunekkoDownload: (fileUrl: string, fileName: string) => Promise<KitsunekkoDownloadResult>;
+  asbBindGuestWebContents: (wcId: number) => Promise<boolean>;
+  asbUnbindGuestWebContents: () => Promise<boolean>;
+  asbSendVideoCommand: (cmd: {
+    action:
+      | 'play'
+      | 'pause'
+      | 'togglePlay'
+      | 'seek'
+      | 'seekDelta'
+      | 'setRate'
+      | 'setMuted'
+      | 'probe';
+    value?: number | boolean;
+  }) => Promise<boolean>;
+  asbCaptureVideoFrame: (clipRect?: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }) => Promise<string | null>;
+  asbSetAdPopupGuard: (enabled: boolean) => Promise<boolean>;
+  asbSetCinemaMode: (enabled: boolean) => Promise<boolean>;
+  asbMirrorSubtitle: (payload: {
+    primaryHtml: string;
+    primaryText: string;
+    secondaryText: string;
+    visible: boolean;
+  }) => Promise<boolean>;
+  exitNativeFullscreen: () => Promise<boolean>;
+  asbDetectFfmpeg: (preferredPath?: string) => Promise<FfmpegDetectResult>;
+  asbPickFfmpegPath: () => Promise<FfmpegDetectResult | null>;
+  asbClipLocalAudioFfmpeg: (req: {
+    token: string;
+    startSec: number;
+    endSec: number;
+    ffmpegPath?: string;
+  }) => Promise<{ base64: string; ext: 'mp3' }>;
+  onAsbVideoState: (cb: (state: WebVideoHeartbeat) => void) => () => void;
+  onAsbPopupBlocked: (cb: (info: { url: string; count: number }) => void) => () => void;
+  onAsbCinemaChanged: (cb: (enabled: boolean) => void) => () => void;
 }
 
 export interface UpdateAssetInfo {

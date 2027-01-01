@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron';
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, net, protocol, session, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -11,6 +11,9 @@ import { JapaneseAudioEngine } from './audio/ttsEngine';
 import { SrsStore } from './srs/srsStore';
 import { exportAnkiApkgBuffer } from './srs/apkgExporter';
 import { VnManager, type VnSessionRecord } from './vn/vnManager';
+import { MediaManager, type WebVideoHeartbeat } from './media/mediaManager';
+import { KitsunekkoClient } from './media/kitsunekkoClient';
+import { parseSubtitleBuffer } from './media/subtitleParser';
 import {
   DEFAULT_ANKI_CONNECT_CONFIG,
   getAnkiMetadata,
@@ -43,6 +46,16 @@ protocol.registerSchemesAsPrivileged([
       corsEnabled: true,
     },
   },
+  {
+    scheme: 'ttsu-media',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true,
+      corsEnabled: true,
+    },
+  },
 ]);
 
 let mainWindow: BrowserWindow | null = null;
@@ -52,6 +65,8 @@ let translator: ParagraphTranslator;
 let audioEngine: JapaneseAudioEngine;
 let srsStore: SrsStore;
 let vnManager: VnManager;
+let mediaManager: MediaManager;
+let kitsunekkoClient: KitsunekkoClient;
 let customUiDir: string;
 
 let grammarWorker: Worker | null = null;
@@ -161,6 +176,8 @@ function createWindow(): void {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      webviewTag: true,
+      nodeIntegrationInSubFrames: true,
     },
   });
 
@@ -182,6 +199,27 @@ function createWindow(): void {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+  });
+
+  // Safety guard: never allow the window to get trapped in native OS fullscreen without titlebar
+  const ensureExitNativeFullscreen = () => {
+    setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()) {
+        mainWindow.setFullScreen(false);
+      }
+    }, 60);
+  };
+  mainWindow.on('leave-html-full-screen', ensureExitNativeFullscreen);
+  mainWindow.webContents.on('before-input-event', (_event, input) => {
+    if (
+      input.type === 'keyDown' &&
+      (input.key === 'Escape' || input.key === 'F11') &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isFullScreen()
+    ) {
+      ensureExitNativeFullscreen();
+    }
   });
 }
 
@@ -856,6 +894,206 @@ function registerIpcHandlers(): void {
     }
     return false;
   });
+
+  ipcMain.handle('window:exitFullscreen', () => {
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()) {
+      mainWindow.setFullScreen(false);
+    }
+    return false;
+  });
+
+  // =========================================================================
+  // Anime & Video Immersion Studio (asbplayer-grade Streaming + Local + Kitsunekko)
+  // =========================================================================
+  ipcMain.on('asb:videoHeartbeat', (event, state: WebVideoHeartbeat) => {
+    mediaManager.handleVideoHeartbeat(event.sender.id, event.senderFrame, state);
+  });
+
+  ipcMain.on(
+    'asb:playerRect',
+    (
+      event,
+      rect: { x: number; y: number; width: number; height: number; visible: boolean }
+    ) => {
+      mediaManager.handlePlayerRect(event.sender.id, rect);
+    }
+  );
+
+  ipcMain.on('asb:cinemaRequest', (event, payload: { mode?: 'toggle' | 'exit' }) => {
+    mediaManager.handleCinemaRequest(event.sender.id, payload?.mode === 'exit' ? 'exit' : 'toggle');
+  });
+
+  ipcMain.handle('asb:setCinemaMode', (_e, enabled: boolean) =>
+    mediaManager.setCinemaMode(Boolean(enabled))
+  );
+
+  ipcMain.handle(
+    'asb:mirrorSubtitle',
+    (
+      _e,
+      payload: {
+        primaryHtml: string;
+        primaryText: string;
+        secondaryText: string;
+        visible: boolean;
+      }
+    ) => {
+      mediaManager.mirrorSubtitle(payload);
+      return true;
+    }
+  );
+
+  ipcMain.handle('asb:openLocalMediaDialog', async () => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const res = await dialog.showOpenDialog(win!, {
+      title: 'Chọn Video / Audio Anime Local',
+      properties: ['openFile'],
+      filters: [
+        {
+          name: 'Video & Audio',
+          extensions: ['mp4', 'mkv', 'webm', 'm4v', 'mov', 'mp3', 'm4a', 'wav', 'ogg', 'flac'],
+        },
+      ],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    return mediaManager.registerLocalMedia(res.filePaths[0]);
+  });
+
+  ipcMain.handle('asb:registerLocalMediaPath', (_e, filePath: string) =>
+    mediaManager.registerLocalMedia(filePath)
+  );
+
+  ipcMain.handle('asb:openSubtitleDialog', async () => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const res = await dialog.showOpenDialog(win!, {
+      title: 'Chọn File Phụ Đề (.srt, .ass, .ssa, .vtt, .zip)',
+      properties: ['openFile'],
+      filters: [{ name: 'Subtitles & ZIP Packs', extensions: ['srt', 'ass', 'ssa', 'vtt', 'zip'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    const fp = res.filePaths[0];
+    const buf = fs.readFileSync(fp);
+    const name = path.basename(fp);
+    if (name.toLowerCase().endsWith('.zip')) {
+      return kitsunekkoClient.inspectZipBuffer(buf, name, '');
+    }
+    return { kind: 'track', track: parseSubtitleBuffer(buf, name), sourceUrl: '' };
+  });
+
+  ipcMain.handle('asb:loadSubtitlePath', async (_e, filePath: string) => {
+    const resolved = path.resolve(filePath);
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`Không tìm thấy file phụ đề: ${resolved}`);
+    }
+    const buf = fs.readFileSync(resolved);
+    const name = path.basename(resolved);
+    if (name.toLowerCase().endsWith('.zip')) {
+      return kitsunekkoClient.inspectZipBuffer(buf, name, '');
+    }
+    return { kind: 'track', track: parseSubtitleBuffer(buf, name), sourceUrl: '' };
+  });
+
+  ipcMain.handle(
+    'asb:parseSubtitleBuffer',
+    async (_e, fileName: string, arrayBuf: ArrayBuffer) => {
+      const buf = Buffer.from(arrayBuf);
+      if (fileName.toLowerCase().endsWith('.zip')) {
+        return kitsunekkoClient.inspectZipBuffer(buf, fileName, '');
+      }
+      return { kind: 'track', track: parseSubtitleBuffer(buf, fileName), sourceUrl: '' };
+    }
+  );
+
+  ipcMain.handle('asb:extractZipSubtitle', (_e, zipCacheKey: string, entryPath: string) =>
+    kitsunekkoClient.extractZipSubtitle(zipCacheKey, entryPath)
+  );
+
+  ipcMain.handle('asb:kitsunekkoIndex', (_e, forceRefresh?: boolean) =>
+    kitsunekkoClient.getIndex(net.fetch.bind(net) as unknown as typeof fetch, Boolean(forceRefresh))
+  );
+
+  ipcMain.handle('asb:kitsunekkoListFolder', (_e, dirParam: string) =>
+    kitsunekkoClient.listFolder(dirParam, net.fetch.bind(net) as unknown as typeof fetch)
+  );
+
+  ipcMain.handle('asb:kitsunekkoDownload', (_e, fileUrl: string, fileName: string) =>
+    kitsunekkoClient.downloadFile(fileUrl, fileName, net.fetch.bind(net) as unknown as typeof fetch)
+  );
+
+  ipcMain.handle('asb:bindGuestWebContents', (_e, wcId: number) =>
+    mediaManager.bindGuestWebContents(wcId)
+  );
+
+  ipcMain.handle('asb:unbindGuestWebContents', () => {
+    mediaManager.unbindGuestWebContents();
+    return true;
+  });
+
+  ipcMain.handle(
+    'asb:sendVideoCommand',
+    (
+      _e,
+      cmd: {
+        action:
+          | 'play'
+          | 'pause'
+          | 'togglePlay'
+          | 'seek'
+          | 'seekDelta'
+          | 'setRate'
+          | 'setMuted'
+          | 'probe';
+        value?: number | boolean;
+      }
+    ) => mediaManager.sendVideoCommand(cmd)
+  );
+
+  ipcMain.handle(
+    'asb:captureVideoFrame',
+    (_e, clipRect?: { x: number; y: number; width: number; height: number }) =>
+      mediaManager.captureGuestVideoFrame(clipRect)
+  );
+
+  ipcMain.handle('asb:setAdPopupGuard', (_e, enabled: boolean) =>
+    mediaManager.setAdPopupGuard(Boolean(enabled))
+  );
+
+  ipcMain.handle('asb:detectFfmpeg', (_e, preferredPath?: string) => {
+    const cfg = studyStore.getSettings();
+    return mediaManager.detectFfmpeg(preferredPath || cfg.videoStudioSettings?.ffmpegPath);
+  });
+
+  ipcMain.handle('asb:pickFfmpegPath', async () => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const res = await dialog.showOpenDialog(win!, {
+      title: 'Chọn file thực thi ffmpeg.exe (Tùy chọn)',
+      properties: ['openFile'],
+      filters: [{ name: 'FFmpeg Executable', extensions: ['exe'] }],
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    const det = mediaManager.detectFfmpeg(res.filePaths[0]);
+    if (det.found) {
+      const cur = studyStore.getSettings();
+      studyStore.saveSettings({
+        videoStudioSettings: {
+          ...(cur.videoStudioSettings || ({} as NonNullable<typeof cur.videoStudioSettings>)),
+          ffmpegPath: det.ffmpegPath,
+        },
+      });
+    }
+    return det;
+  });
+
+  ipcMain.handle(
+    'asb:clipLocalAudioFfmpeg',
+    (_e, req: { token: string; startSec: number; endSec: number; ffmpegPath?: string }) => {
+      const cfg = studyStore.getSettings();
+      return mediaManager.clipLocalAudioFfmpeg({
+        ...req,
+        ffmpegPath: req.ffmpegPath || cfg.videoStudioSettings?.ffmpegPath,
+      });
+    }
+  );
 }
 
 app.whenReady().then(() => {
@@ -879,11 +1117,81 @@ app.whenReady().then(() => {
     return net.fetch(pathToFileURL(fullPath).toString());
   });
 
+  // Register ttsu-media:// protocol for local video/audio Range streaming (HTTP 206)
+  protocol.handle('ttsu-media', (request) => mediaManager.handleMediaProtocolRequest(request));
+
   libraryStore = new LibraryStore(userData);
   studyStore = new StudyStore(userData);
   translator = new ParagraphTranslator(userData);
   audioEngine = new JapaneseAudioEngine(userData);
   srsStore = new SrsStore(userData);
+  kitsunekkoClient = new KitsunekkoClient(userData);
+  mediaManager = new MediaManager({
+    onVideoState: (state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('asb:videoState', state);
+      }
+    },
+    onPopupBlocked: (info) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('asb:popupBlocked', info);
+      }
+    },
+    onCinemaChanged: (enabled) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('asb:cinemaChanged', enabled);
+      }
+    },
+    onGuestLeaveFullscreen: () => {
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()) {
+          mainWindow.setFullScreen(false);
+        }
+      }, 60);
+    },
+  });
+
+  // Configure isolated Anime Streaming Webview session (`persist:anime-player`)
+  const animeSession = session.fromPartition('persist:anime-player');
+  const videoPreloadPath = path.join(__dirname, 'media', 'webviewVideoPreload.js');
+  if (fs.existsSync(videoPreloadPath)) {
+    animeSession.registerPreloadScript({
+      type: 'frame',
+      filePath: videoPreloadPath,
+    });
+  }
+  mediaManager.installSessionFilters(animeSession);
+
+  // Enable clean per-tab audio loopback (with local speaker echo) for Rolling Audio Ring Buffer
+  session.defaultSession.setDisplayMediaRequestHandler(
+    async (_request, callback) => {
+      try {
+        const guestFrame = mediaManager.getGuestMainFrame();
+        if (guestFrame && !guestFrame.isDestroyed()) {
+          callback({
+            video: guestFrame,
+            audio: guestFrame,
+            enableLocalEcho: true,
+          });
+          return;
+        }
+        const sources = await desktopCapturer.getSources({ types: ['window', 'screen'] });
+        const selfWin =
+          sources.find((s) => s.name.toLowerCase().includes('ttsu grammar reader')) || sources[0];
+        if (!selfWin) {
+          callback({});
+          return;
+        }
+        callback({
+          video: selfWin,
+          audio: 'loopback',
+        });
+      } catch {
+        callback({});
+      }
+    },
+    { useSystemPicker: false }
+  );
   vnManager = new VnManager(userData, getBundledResourcePath('vn'), {
     onLine: (ev) => {
       if (mainWindow && !mainWindow.isDestroyed()) {

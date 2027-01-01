@@ -2,7 +2,7 @@ import type { TranslationKeys } from './vi';
 
 export const en: Record<TranslationKeys, string> = {
   appName: 'Ttsu Grammar Reader',
-  appSubtitle: 'Japanese EPUB Reader • Grammar, JLPT Vocab & English Translation',
+  appSubtitle: 'Japanese EPUB Reader • Grammar, JLPT Vocab & VI / EN Translation',
   // Library
   libraryTitle: 'Book Library',
   addEpub: 'Add EPUB',

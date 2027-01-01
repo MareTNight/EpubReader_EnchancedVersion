@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 const desktopApi = {
   getLibrary: () => ipcRenderer.invoke('library:getAll'),
@@ -176,6 +176,79 @@ const desktopApi = {
     ipcRenderer.on('vn:status', listener);
     return () => {
       ipcRenderer.removeListener('vn:status', listener);
+    };
+  },
+
+  // Anime & Video Immersion Studio (asbplayer-grade Streaming + Local + Kitsunekko)
+  asbOpenLocalMediaDialog: () => ipcRenderer.invoke('asb:openLocalMediaDialog'),
+  asbRegisterLocalMediaPath: (filePath: string) =>
+    ipcRenderer.invoke('asb:registerLocalMediaPath', filePath),
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
+  asbOpenSubtitleDialog: () => ipcRenderer.invoke('asb:openSubtitleDialog'),
+  asbLoadSubtitlePath: (filePath: string) => ipcRenderer.invoke('asb:loadSubtitlePath', filePath),
+  asbParseSubtitleBuffer: (fileName: string, buffer: ArrayBuffer) =>
+    ipcRenderer.invoke('asb:parseSubtitleBuffer', fileName, buffer),
+  asbExtractZipSubtitle: (zipCacheKey: string, entryPath: string) =>
+    ipcRenderer.invoke('asb:extractZipSubtitle', zipCacheKey, entryPath),
+  asbKitsunekkoIndex: (forceRefresh?: boolean) =>
+    ipcRenderer.invoke('asb:kitsunekkoIndex', forceRefresh),
+  asbKitsunekkoListFolder: (dirParam: string) =>
+    ipcRenderer.invoke('asb:kitsunekkoListFolder', dirParam),
+  asbKitsunekkoDownload: (fileUrl: string, fileName: string) =>
+    ipcRenderer.invoke('asb:kitsunekkoDownload', fileUrl, fileName),
+  asbBindGuestWebContents: (wcId: number) => ipcRenderer.invoke('asb:bindGuestWebContents', wcId),
+  asbUnbindGuestWebContents: () => ipcRenderer.invoke('asb:unbindGuestWebContents'),
+  asbSendVideoCommand: (cmd: {
+    action:
+      | 'play'
+      | 'pause'
+      | 'togglePlay'
+      | 'seek'
+      | 'seekDelta'
+      | 'setRate'
+      | 'setMuted'
+      | 'probe';
+    value?: number | boolean;
+  }) => ipcRenderer.invoke('asb:sendVideoCommand', cmd),
+  asbCaptureVideoFrame: (clipRect?: { x: number; y: number; width: number; height: number }) =>
+    ipcRenderer.invoke('asb:captureVideoFrame', clipRect),
+  asbSetAdPopupGuard: (enabled: boolean) => ipcRenderer.invoke('asb:setAdPopupGuard', enabled),
+  asbSetCinemaMode: (enabled: boolean) => ipcRenderer.invoke('asb:setCinemaMode', enabled),
+  asbMirrorSubtitle: (payload: {
+    primaryHtml: string;
+    primaryText: string;
+    secondaryText: string;
+    visible: boolean;
+  }) => ipcRenderer.invoke('asb:mirrorSubtitle', payload),
+  exitNativeFullscreen: () => ipcRenderer.invoke('window:exitFullscreen'),
+  asbDetectFfmpeg: (preferredPath?: string) =>
+    ipcRenderer.invoke('asb:detectFfmpeg', preferredPath),
+  asbPickFfmpegPath: () => ipcRenderer.invoke('asb:pickFfmpegPath'),
+  asbClipLocalAudioFfmpeg: (req: {
+    token: string;
+    startSec: number;
+    endSec: number;
+    ffmpegPath?: string;
+  }) => ipcRenderer.invoke('asb:clipLocalAudioFfmpeg', req),
+  onAsbVideoState: (cb: (state: Record<string, unknown>) => void) => {
+    const listener = (_event: unknown, data: Record<string, unknown>) => cb(data);
+    ipcRenderer.on('asb:videoState', listener);
+    return () => {
+      ipcRenderer.removeListener('asb:videoState', listener);
+    };
+  },
+  onAsbPopupBlocked: (cb: (info: { url: string; count: number }) => void) => {
+    const listener = (_event: unknown, data: { url: string; count: number }) => cb(data);
+    ipcRenderer.on('asb:popupBlocked', listener);
+    return () => {
+      ipcRenderer.removeListener('asb:popupBlocked', listener);
+    };
+  },
+  onAsbCinemaChanged: (cb: (enabled: boolean) => void) => {
+    const listener = (_event: unknown, enabled: boolean) => cb(Boolean(enabled));
+    ipcRenderer.on('asb:cinemaChanged', listener);
+    return () => {
+      ipcRenderer.removeListener('asb:cinemaChanged', listener);
     };
   },
 };

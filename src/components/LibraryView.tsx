@@ -6,6 +6,7 @@ import {
   BookPlus,
   Brain,
   CheckCircle2,
+  Clapperboard,
   Gamepad2,
   Languages,
   MonitorPlay,
@@ -26,6 +27,7 @@ interface LibraryViewProps {
   dueCardsCount: number;
   onOpenBook: (book: BookMeta) => void;
   onOpenDictionary: () => void;
+  onOpenVideoStudio: () => void;
   onOpenVnTexthooker: () => void;
   onOpenSrs: () => void;
   onOpenMiniGames: () => void;
@@ -46,6 +48,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   dueCardsCount,
   onOpenBook,
   onOpenDictionary,
+  onOpenVideoStudio,
   onOpenVnTexthooker,
   onOpenSrs,
   onOpenMiniGames,
@@ -116,6 +119,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           </button>
           <button
             type="button"
+            className="btn btn-secondary asb-launch-btn"
+            onClick={onOpenVideoStudio}
+            title={
+              settings.language === 'vi'
+                ? 'Xem Anime (AnikotoTV / Tệp máy) kèm phụ đề Kitsunekko, tra từ và tạo thẻ Anki'
+                : 'Watch Anime (AnikotoTV / Local Video) with Kitsunekko subtitles, instant lookup & Anki mining'
+            }
+          >
+            <Clapperboard size={16} />
+            <span>{settings.language === 'vi' ? 'Xem Anime' : 'Anime Studio'}</span>
+          </button>
+          <button
+            type="button"
             className="btn btn-secondary vn-launch-btn"
             onClick={onOpenVnTexthooker}
             title={
@@ -125,19 +141,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             }
           >
             <MonitorPlay size={16} />
-            <span>VN Texthooker</span>
+            <span>{settings.language === 'vi' ? 'Visual Novel' : 'VN Texthooker'}</span>
           </button>
           <button type="button" className="btn btn-secondary" onClick={onOpenJlptLibrary}>
             <BookOpenCheck size={16} />
-            <span>{settings.language === 'vi' ? 'JLPT Grammar' : 'JLPT Grammar'}</span>
+            <span>{settings.language === 'vi' ? 'Ngữ pháp JLPT' : 'JLPT Grammar'}</span>
           </button>
           <button type="button" className="btn btn-secondary" onClick={onOpenMiniGames}>
             <Gamepad2 size={16} />
-            <span>Mini-Games</span>
+            <span>{settings.language === 'vi' ? 'Trò chơi' : 'Mini-Games'}</span>
           </button>
           <button type="button" className="btn btn-secondary" onClick={onOpenSrs}>
             <Brain size={16} />
-            <span>SRS Deck</span>
+            <span>{settings.language === 'vi' ? 'Thẻ SRS' : 'SRS Deck'}</span>
             {dueCardsCount > 0 && <span className="due-badge-pill">{dueCardsCount}</span>}
           </button>
           <button

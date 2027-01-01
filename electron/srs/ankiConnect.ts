@@ -58,6 +58,9 @@ export interface AnkiCardPayload {
   bookTitle?: string;
   notes?: string;
   screenshotBase64?: string;
+  customSentenceAudioBase64?: string;
+  customSentenceAudioExt?: 'wav' | 'webm' | 'mp3';
+  skipSentenceAudio?: boolean;
   tags?: string[];
 }
 
@@ -765,9 +768,14 @@ export async function pushCardToAnki(
       (mappedTemplates.includes('{word_audio}') ||
         mappedTemplates.includes('{audio}') ||
         mappedTemplates.includes('{basic_back}'));
+    const hasCustomSentenceAudio = Boolean(
+      card.customSentenceAudioBase64 && card.customSentenceAudioBase64.trim().length > 0
+    );
     const needsSentenceAudio =
       config.includeAudio &&
-      Boolean(card.sentenceJp && cleanSpeechText(card.sentenceJp) !== cleanSpeechText(card.expression)) &&
+      !card.skipSentenceAudio &&
+      (hasCustomSentenceAudio ||
+        Boolean(card.sentenceJp && cleanSpeechText(card.sentenceJp) !== cleanSpeechText(card.expression))) &&
       (mappedTemplates.includes('{sentence_audio}') ||
         mappedTemplates.includes('{audio}') ||
         mappedTemplates.includes('{basic_back}'));
@@ -777,36 +785,65 @@ export async function pushCardToAnki(
     let sentenceAudioTag = '';
     let sentenceAudioFile: string | undefined;
 
-    if (audioEngine && ttsConfig) {
-      const [wRes, sRes] = await Promise.all([
-        needsWordAudio
-          ? synthesizeAndStoreAudio(
-              card.expression,
-              'w',
-              card.reading,
-              true,
-              config,
-              audioEngine,
-              ttsConfig
-            )
-          : Promise.resolve({ tag: '', filename: undefined }),
-        needsSentenceAudio && card.sentenceJp
-          ? synthesizeAndStoreAudio(
-              card.sentenceJp,
-              's',
-              undefined,
-              false,
-              config,
-              audioEngine,
-              ttsConfig
-            )
-          : Promise.resolve({ tag: '', filename: undefined }),
-      ]);
-      wordAudioTag = wRes.tag;
-      wordAudioFile = wRes.filename;
-      sentenceAudioTag = sRes.tag;
-      sentenceAudioFile = sRes.filename;
-    }
+    const uploadCustomSentenceAudio = async (): Promise<{ tag: string; filename?: string }> => {
+      if (!card.customSentenceAudioBase64) return { tag: '' };
+      try {
+        const cleanB64 = card.customSentenceAudioBase64
+          .replace(/^data:audio\/[^;]+;base64,/, '')
+          .trim();
+        if (!cleanB64) return { tag: '' };
+        const ext = card.customSentenceAudioExt || 'wav';
+        const hash = crypto
+          .createHash('sha1')
+          .update(`clip:${card.expression}:${card.sentenceJp || ''}:${cleanB64.slice(0, 96)}`)
+          .digest('hex')
+          .slice(0, 14);
+        const filename = `ttsu_clip_${hash}.${ext}`;
+        await invokeAnkiConnect(
+          config.url,
+          'storeMediaFile',
+          { filename, data: cleanB64 },
+          config.apiKey,
+          10000
+        );
+        return { tag: `[sound:${filename}]`, filename };
+      } catch {
+        return { tag: '' };
+      }
+    };
+
+    const [wRes, sRes] = await Promise.all([
+      needsWordAudio && audioEngine && ttsConfig
+        ? synthesizeAndStoreAudio(
+            card.expression,
+            'w',
+            card.reading,
+            true,
+            config,
+            audioEngine,
+            ttsConfig
+          )
+        : Promise.resolve({ tag: '', filename: undefined }),
+      needsSentenceAudio
+        ? hasCustomSentenceAudio
+          ? uploadCustomSentenceAudio()
+          : audioEngine && ttsConfig && card.sentenceJp
+            ? synthesizeAndStoreAudio(
+                card.sentenceJp,
+                's',
+                undefined,
+                false,
+                config,
+                audioEngine,
+                ttsConfig
+              )
+            : Promise.resolve({ tag: '', filename: undefined })
+        : Promise.resolve({ tag: '', filename: undefined }),
+    ]);
+    wordAudioTag = wRes.tag;
+    wordAudioFile = wRes.filename;
+    sentenceAudioTag = sRes.tag;
+    sentenceAudioFile = sRes.filename;
 
     let screenshotHtml = '';
     if (card.screenshotBase64) {

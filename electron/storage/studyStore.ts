@@ -42,6 +42,48 @@ export const DEFAULT_VN_SETTINGS: VnTexthookerSettings = {
   regexRules: [],
 };
 
+export interface VideoStudioSettings {
+  homeUrl: string;
+  adPopupGuard: boolean;
+  subFontSize: number;
+  subBgOpacity: number;
+  subBottomPct: number;
+  showFurigana: boolean;
+  hideNonDialogueStyles: boolean;
+  autoPauseOnLookup: boolean;
+  autoPauseMode: 'off' | 'end' | 'start';
+  condensedMode: boolean;
+  condensedMinGapMs: number;
+  fastForwardGaps: boolean;
+  fastForwardRate: number;
+  lookupMode: 'click' | 'shift-click' | 'shift-hover';
+  audioPadBeforeMs: number;
+  audioPadAfterMs: number;
+  defaultSentenceAudioSource: 'clip' | 'tts';
+  ffmpegPath: string;
+}
+
+export const DEFAULT_VIDEO_STUDIO_SETTINGS: VideoStudioSettings = {
+  homeUrl: 'https://anikototv.bz/',
+  adPopupGuard: true,
+  subFontSize: 28,
+  subBgOpacity: 0.76,
+  subBottomPct: 9,
+  showFurigana: true,
+  hideNonDialogueStyles: true,
+  autoPauseOnLookup: true,
+  autoPauseMode: 'off',
+  condensedMode: false,
+  condensedMinGapMs: 1600,
+  fastForwardGaps: false,
+  fastForwardRate: 2.25,
+  lookupMode: 'click',
+  audioPadBeforeMs: 150,
+  audioPadAfterMs: 250,
+  defaultSentenceAudioSource: 'clip',
+  ffmpegPath: '',
+};
+
 export type StudyStatus = 'none' | 'learning' | 'saved' | 'known';
 export type TranslationProvider = 'google' | 'deepl' | 'openai';
 export type TranslationTargetLang = 'vi' | 'en' | 'both';
@@ -93,6 +135,8 @@ export interface AppSettings {
   ankiConnect?: AnkiConnectConfig;
   // Visual Novel Texthooker Studio
   vnSettings?: VnTexthookerSettings;
+  // Anime & Video Immersion Studio (asbplayer-grade)
+  videoStudioSettings?: VideoStudioSettings;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

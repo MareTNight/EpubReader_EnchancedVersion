@@ -2,9 +2,9 @@
 
 # 文 Ttsu Grammar Reader
 
-### Offline-First Japanese EPUB Reader, Visual Novel Texthooker, Offline Jisho Pro Dictionary & Immersion Suite for Windows
+### Offline-First Japanese EPUB Reader, Anime & Video Studio (`asbplayer`), Visual Novel Texthooker & Offline Jisho Pro Dictionary for Windows
 
-*Inspired by [ッツ Ebook Reader](https://reader.ttsu.app/), [Jisho.org](https://jisho.org/), [Bunpro](https://bunpro.jp/) & [TheMoeWay VN Guide (`learnjapanese.moe`)](https://learnjapanese.moe/vn/) — built with Electron, React & TypeScript*
+*Inspired by [ッツ Ebook Reader](https://reader.ttsu.app/), [asbplayer](https://app.asbplayer.dev/), [Jisho.org](https://jisho.org/), [Bunpro](https://bunpro.jp/) & [TheMoeWay VN Guide (`learnjapanese.moe`)](https://learnjapanese.moe/vn/) — built with Electron, React & TypeScript*
 
 [![GitHub Release](https://img.shields.io/github/v/release/MareTNight/EpubReader_EnchancedVersion?style=for-the-badge&color=14b8a6&label=Download%20Windows)](https://github.com/MareTNight/EpubReader_EnchancedVersion/releases/latest)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0ea5e9?style=for-the-badge&logo=windows)](https://github.com/MareTNight/EpubReader_EnchancedVersion/releases/latest)
@@ -127,7 +127,19 @@ Inspired by **[Jisho.org](https://jisho.org/)** and supercharged **100% offline*
 
 ---
 
-### 7. More Immersion Features
+### 7. 🎬 Anime & Video Immersion Studio (`asbplayer`-grade + Built-in Kitsunekko Subtitles)
+
+<img src="docs/screenshots/09-anime-video-studio.png" alt="Anime & Video Immersion Studio — Embedded Web Anime Player, Built-in Kitsunekko Japanese Subtitle Explorer, Video-Locked Furigana Overlay, Auto-Pause, Condensed Mode & Anki Video Clip Mining" width="100%" />
+
+Watch anime online (such as `anikototv.bz` or any non-DRM HTML5 video site) or local `.mp4` / `.mkv` / `.webm` / `.mp3` files directly inside Ttsu — **no Chrome browser, no Yomitan extension, and no external `asbplayer` tab needed**:
+- **Built-in `kitsunekko.net` Japanese Subtitle Explorer (`2,600+` Anime Series)**: Instant cached search, auto-decoding for **UTF-8 / UTF-16 / Shift-JIS**, 1-click `.srt` / `.ass` / `.vtt` loading, and in-app `.zip` episode picker — plus automatic old-subtitle clearing when switching episodes (`✕` manual unload & `Keep` undo included).
+- **Video-Locked Interactive Subtitles & Subtitle-Safe Cinema Mode**: Subtitles stay anchored cleanly inside the video player frame (with live Kuromoji Furigana, 1-click / `Shift+Click` Yomitan lookup with auto-pause, and Ad-Popup Guard). Clicking the video player's native fullscreen icon automatically enters **In-App Cinema Mode** keeping interactive subtitles visible and `Esc` exit always responsive.
+- **Signature Immersion Playback Controls**: `Space` Play/Pause, `A`/`D` Prev/Next subtitle, `R` Loop cue, `S` Blur subtitles for listening practice, **Auto-Pause** (end/start of each line), **Condensed Mode** (auto-skip silent gaps), `±0.1s` & 1-click **Sync**.
+- **Gold-Standard Anki Video Mining (`M`)**: Bundles **Dictionary Word TTS (`{word_audio}`)** + **Original Anime Dialogue Audio Clip** sliced from the 35-second rolling audio ring buffer *(with 1-click switch to TTS)* + **Clean Video Frame Screenshot (`{screenshot}`)** directly to AnkiConnect or your local FSRS-6 deck.
+
+---
+
+### 8. More Immersion Features
 - **Resilient 4-Tier Vietnamese, English & Bilingual Translation**: Translate highlighted passages, dictionary meanings, or the entire visible page into `VI`, `EN`, or `VI + EN` with automatic source-language detection (`ja`/`en`) and a 4-tier free cascade (Google `gtx` → Google `clients5` → Microsoft Edge Neural → filtered MyMemory) plus offline disk caching & optional DeepL / OpenAI / Ollama.
 - **Japanese Neural Audio + Instant Stop (`⏹`)**: Anime-tuned female neural voice (`ja-JP-NanamiNeural`), native JapanesePod101 word studio audio, local **VOICEVOX**, Google JA TTS, offline Windows SAPI5, and floating Mini Audio Control Bar.
 - **Custom Backgrounds & Live2D Cubism 3/4 Companion**: Custom Image/GIF/Video wallpapers, ambient effects (Sakura, Rain, Starry Night), and interactive **Hibiki Live2D** with zero-delay 60fps Web Audio RMS lip-sync and custom `.zip` Live2D import.

@@ -17,6 +17,7 @@ import { SrsDeckView } from './components/SrsDeckView';
 import { MiniGamesView, type GameId, type SourceMode } from './components/MiniGamesView';
 import { JlptGrammarLibraryView } from './components/JlptGrammarLibraryView';
 import { VnTexthookerView } from './components/VnTexthookerView';
+import { VideoImmersionView } from './components/VideoImmersionView';
 import { DictionaryView } from './components/DictionaryView';
 import { CustomBackgroundLayer } from './components/CustomBackgroundLayer';
 import { Live2DCompanion } from './components/Live2DCompanion';
@@ -66,6 +67,7 @@ export const App: React.FC = () => {
   const [jlptOpen, setJlptOpen] = useState(false);
   const [gamesOpen, setGamesOpen] = useState(false);
   const [vnOpen, setVnOpen] = useState(false);
+  const [videoStudioOpen, setVideoStudioOpen] = useState(false);
   const [dictOpen, setDictOpen] = useState(false);
   const [dictInitialQuery, setDictInitialQuery] = useState('');
   const [gamesLaunch, setGamesLaunch] = useState<{ game?: GameId; source?: SourceMode }>({});
@@ -324,6 +326,9 @@ export const App: React.FC = () => {
     extraExamples?: Array<{ jp: string; en: string }>;
     bookTitle?: string;
     screenshotBase64?: string;
+    customSentenceAudioBase64?: string;
+    customSentenceAudioExt?: 'wav' | 'webm' | 'mp3';
+    skipSentenceAudio?: boolean;
     target?: 'local' | 'anki' | 'both';
   }) => {
     const isVi = settings.language === 'vi';
@@ -391,6 +396,9 @@ export const App: React.FC = () => {
           extraExamples: input.extraExamples,
           bookTitle: input.bookTitle,
           screenshotBase64: input.screenshotBase64,
+          customSentenceAudioBase64: input.customSentenceAudioBase64,
+          customSentenceAudioExt: input.customSentenceAudioExt,
+          skipSentenceAudio: input.skipSentenceAudio,
         });
 
         const deckLabel = settings.ankiConnect?.deckName || 'Anki';
@@ -594,7 +602,27 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {vnOpen ? (
+        {videoStudioOpen ? (
+          <VideoImmersionView
+            settings={settings}
+            studyStatuses={studyStatuses}
+            vocabStatuses={vocabStatuses}
+            dictReady={Boolean(dictInfo?.loaded)}
+            vocabReady={Boolean(vocabDictInfo?.loaded)}
+            minedKeys={minedKeys}
+            ankiAddedKeys={ankiAddedKeys}
+            ankiPendingKeys={ankiPendingKeys}
+            onBack={() => {
+              setVideoStudioOpen(false);
+              refreshSrsMeta();
+            }}
+            onUpdateSettings={handleUpdateSettings}
+            onSetStudyStatus={handleSetStudyStatus}
+            onSetVocabStatus={handleSetVocabStatus}
+            onMineCard={handleMineCard}
+            onCompanionReact={triggerCompanion}
+          />
+        ) : vnOpen ? (
           <VnTexthookerView
             settings={settings}
             studyStatuses={studyStatuses}
@@ -707,6 +735,7 @@ export const App: React.FC = () => {
             dueCardsCount={dueCardsCount}
             onOpenBook={setActiveBook}
             onOpenDictionary={() => openDictionary('')}
+            onOpenVideoStudio={() => setVideoStudioOpen(true)}
             onOpenVnTexthooker={() => setVnOpen(true)}
             onOpenSrs={() => setSrsOpen(true)}
             onOpenJlptLibrary={() => setJlptOpen(true)}
@@ -726,12 +755,14 @@ export const App: React.FC = () => {
         )}
       </div>
 
-      <Live2DCompanion
-        settings={settings}
-        mood={companionMood}
-        bubbleText={companionBubble}
-        onHide={() => handleUpdateSettings({ l2dEnabled: false })}
-      />
+      <div style={videoStudioOpen ? { display: 'none' } : undefined}>
+        <Live2DCompanion
+          settings={settings}
+          mood={companionMood}
+          bubbleText={companionBubble}
+          onHide={() => handleUpdateSettings({ l2dEnabled: false })}
+        />
+      </div>
 
       {dictOpen && (
         <div className="jisho-overlay-layer">
