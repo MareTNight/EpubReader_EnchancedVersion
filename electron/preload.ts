@@ -117,7 +117,7 @@ const desktopApi = {
   // In-App GitHub Releases Updater & Update Logs
   getAppVersion: () => ipcRenderer.invoke('updater:getVersion'),
   checkForUpdate: () => ipcRenderer.invoke('updater:check'),
-  getChangelog: () => ipcRenderer.invoke('updater:getChangelog'),
+  getChangelog: (language?: 'vi' | 'en') => ipcRenderer.invoke('updater:getChangelog', language),
   openReleasePage: (url?: string) => ipcRenderer.invoke('updater:openReleasePage', url),
   downloadAndInstallUpdate: (req: { url: string; fileName: string; mode?: 'setup' | 'portable' }) =>
     ipcRenderer.invoke('updater:downloadAndInstall', req),

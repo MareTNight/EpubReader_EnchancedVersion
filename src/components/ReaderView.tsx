@@ -1165,7 +1165,11 @@ export const ReaderView: React.FC<ReaderViewProps> = ({
             <div
               className={`split-resizer ${sidebarResizing ? 'resizing' : ''}`}
               onMouseDown={startSidebarResize}
-              title="Giữ chuột kéo để thay đổi độ rộng bảng phân tích"
+              title={
+                settings.language === 'vi'
+                  ? 'Giữ chuột kéo để thay đổi độ rộng bảng phân tích'
+                  : 'Drag to resize the analysis panel'
+              }
             />
             <div
               ref={sidebarContainerRef}

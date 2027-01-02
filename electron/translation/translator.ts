@@ -99,9 +99,7 @@ async function httpRequestJson(
   const { statusCode, body: raw } = await httpRequestText(urlStr, options);
   if (statusCode >= 300) {
     if (raw.includes('google.com/sorry') || statusCode === 429 || statusCode === 302) {
-      throw new Error(
-        'GOOGLE_RATE_LIMIT: Google Translate tạm thời giới hạn tốc độ theo IP. Đang tự chuyển máy chủ dự phòng.'
-      );
+      throw new Error('GOOGLE_RATE_LIMIT: Google Translate rate-limited this IP; switching to backup server.');
     }
     throw new Error(`HTTP ${statusCode}: ${raw.slice(0, 180)}`);
   }
@@ -109,9 +107,7 @@ async function httpRequestJson(
     return JSON.parse(raw);
   } catch {
     if (raw.includes('google.com/sorry') || raw.includes('302 Moved')) {
-      throw new Error(
-        'GOOGLE_RATE_LIMIT: Google Translate tạm thời giới hạn tốc độ theo IP.'
-      );
+      throw new Error('GOOGLE_RATE_LIMIT: Google Translate temporarily rate-limited this IP.');
     }
     throw new Error(`Invalid JSON response: ${raw.slice(0, 140)}`);
   }
@@ -281,7 +277,11 @@ async function translateFreeCascade(text: string, lang: 'vi' | 'en'): Promise<st
   }
   throw lastErr instanceof Error
     ? lastErr
-    : new Error('Không thể kết nối dịch tự động. Hãy kiểm tra mạng hoặc cấu hình DeepL/OpenAI trong Cài đặt.');
+    : new Error(
+        lang === 'vi'
+          ? 'Không thể kết nối dịch tự động. Hãy kiểm tra mạng hoặc cấu hình DeepL/OpenAI trong Cài đặt.'
+          : 'Could not reach the translation service. Check your internet connection or configure DeepL/OpenAI in Settings.'
+      );
 }
 
 async function translateDeepL(text: string, apiKey: string, lang: 'vi' | 'en'): Promise<string> {

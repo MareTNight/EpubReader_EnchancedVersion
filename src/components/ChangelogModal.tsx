@@ -186,14 +186,14 @@ export const ChangelogModal: React.FC<ChangelogModalProps> = ({
   const loadLogs = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await window.desktopApi.getChangelog?.();
+      const res = await window.desktopApi.getChangelog?.(language);
       if (res) setData(res);
     } catch {
       // ignore
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [language]);
 
   useEffect(() => {
     loadLogs();

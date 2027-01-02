@@ -18,6 +18,7 @@ interface SpeakButtonProps {
   label?: string;
   stopLabel?: string;
   title?: string;
+  language?: 'vi' | 'en';
   stopPropagation?: boolean;
 }
 
@@ -31,12 +32,14 @@ export const SpeakButton: React.FC<SpeakButtonProps> = ({
   label,
   stopLabel,
   title,
+  language,
   stopPropagation = false,
 }) => {
   const [audioState, setAudioState] = useState<AudioPlaybackState>(() => getAudioState());
 
   useEffect(() => subscribeAudioState(setAudioState), []);
 
+  const isVi = (language ?? (typeof document !== 'undefined' ? document.documentElement.lang : 'vi')) === 'vi';
   const clean = cleanTextForSpeech(text);
   const isMine = Boolean(clean) && audioState.text === clean && audioState.status !== 'idle';
   const isLoading = isMine && audioState.status === 'loading';
@@ -47,6 +50,10 @@ export const SpeakButton: React.FC<SpeakButtonProps> = ({
     toggleJapaneseAudio(clean, { reading, isSingleWord });
   };
 
+  const defaultStopTitle = isVi ? 'Dừng phát âm' : 'Stop pronunciation';
+  const defaultPlayTitle = isVi ? 'Đọc phát âm tiếng Nhật' : 'Play Japanese pronunciation';
+  const defaultStopLabel = isVi ? 'Dừng' : 'Stop';
+
   return (
     <button
       type="button"
@@ -55,8 +62,8 @@ export const SpeakButton: React.FC<SpeakButtonProps> = ({
       }`}
       style={style}
       onClick={handleClick}
-      title={isMine ? stopLabel || 'Dừng phát âm (Stop)' : title || 'Đọc phát âm tiếng Nhật'}
-      aria-label={isMine ? 'Stop pronunciation' : 'Play pronunciation'}
+      title={isMine ? stopLabel || defaultStopTitle : title || defaultPlayTitle}
+      aria-label={isMine ? defaultStopTitle : defaultPlayTitle}
     >
       {isLoading ? (
         <Loader2 size={size} className="spin" />
@@ -66,7 +73,7 @@ export const SpeakButton: React.FC<SpeakButtonProps> = ({
         <Volume2 size={size} />
       )}
       {(label || (isMine && stopLabel)) && (
-        <span>{isMine ? stopLabel || 'Dừng (Stop)' : label}</span>
+        <span>{isMine ? stopLabel || defaultStopLabel : label}</span>
       )}
     </button>
   );

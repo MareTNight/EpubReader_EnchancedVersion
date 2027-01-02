@@ -1320,7 +1320,7 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                       onClick={() => setEditingCard({ ...currentItem.card })}
                       title={isVi ? 'Chỉnh sửa thẻ (E)' : 'Edit Card (E)'}
                     >
-                      {isVi ? 'Sửa (Edit)' : 'Edit'}
+                      {isVi ? 'Chỉnh sửa' : 'Edit'}
                     </button>
                   </div>
 
@@ -1476,18 +1476,24 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                           >
                             <Sliders size={14} />
                             <span>
-                              PassFail 2: {passFailMode ? 'ON (2 nút)' : 'OFF (4 nút)'}
+                              {isVi
+                                ? passFailMode
+                                  ? 'Chế độ Đạt/Trượt: BẬT (2 nút)'
+                                  : 'Chế độ Đạt/Trượt: TẮT (4 nút)'
+                                : passFailMode
+                                  ? 'Pass/Fail Mode: ON (2 buttons)'
+                                  : 'Pass/Fail Mode: OFF (4 buttons)'}
                             </span>
                           </button>
 
                           <button type="button" onClick={handleBuryCurrent}>
                             <EyeOff size={14} />
-                            <span>{isVi ? 'Ẩn đến ngày mai (Bury -)' : 'Bury Card (-)'}</span>
+                            <span>{isVi ? 'Ẩn đến ngày mai (-)' : 'Bury Card (-)'}</span>
                           </button>
 
                           <button type="button" onClick={handleSuspendCurrent}>
                             <PauseCircle size={14} />
-                            <span>{isVi ? 'Tạm đình chỉ (Suspend @)' : 'Suspend Card (@)'}</span>
+                            <span>{isVi ? 'Tạm đình chỉ (@)' : 'Suspend Card (@)'}</span>
                           </button>
 
                           <hr />
@@ -1568,13 +1574,13 @@ export const SrsDeckView: React.FC<SrsDeckViewProps> = ({
                 onChange={(e) => setBrowseFilter(e.target.value as BrowseFilter)}
               >
                 <option value="all">{isVi ? 'Tất cả thẻ' : 'All Cards'}</option>
-                <option value="vocab">Vocab</option>
-                <option value="grammar">Grammar</option>
-                <option value="new">{isVi ? 'Mới (New)' : 'New'}</option>
-                <option value="learning">{isVi ? 'Đang học (Learning)' : 'Learning'}</option>
-                <option value="young">{isVi ? 'Trẻ (<21d Young)' : 'Young (<21d)'}</option>
-                <option value="mature">{isVi ? 'Thuộc sâu (≥21d Mature)' : 'Mature (≥21d)'}</option>
-                <option value="leech">Leeches ⚠</option>
+                <option value="vocab">{isVi ? 'Từ vựng' : 'Vocab'}</option>
+                <option value="grammar">{isVi ? 'Ngữ pháp' : 'Grammar'}</option>
+                <option value="new">{isVi ? 'Thẻ mới' : 'New'}</option>
+                <option value="learning">{isVi ? 'Đang học' : 'Learning'}</option>
+                <option value="young">{isVi ? 'Thẻ trẻ (<21 ngày)' : 'Young (<21d)'}</option>
+                <option value="mature">{isVi ? 'Thuộc sâu (≥21 ngày)' : 'Mature (≥21d)'}</option>
+                <option value="leech">{isVi ? 'Thẻ khó nhớ ⚠' : 'Leeches ⚠'}</option>
                 <option value="suspended">{isVi ? 'Đã tạm ẩn' : 'Suspended'}</option>
                 <option value="long">
                   {isVi ? `Câu dài >50 ký tự (${longCardCount})` : `Long >50 chars (${longCardCount})`}

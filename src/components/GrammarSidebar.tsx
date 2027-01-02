@@ -355,7 +355,7 @@ export const GrammarSidebar: React.FC<GrammarSidebarProps> = ({
           {loadingDetail ? (
             <div className="sidebar-loading">
               <Loader2 size={20} className="spin" />
-              <span>Loading...</span>
+              <span>{isVi ? 'Đang tải...' : 'Loading...'}</span>
             </div>
           ) : detail ? (
             <>

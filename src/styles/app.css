@@ -11459,22 +11459,22 @@ mark.gr-mark.gr-active {
   background: color-mix(in srgb, var(--hub-accent) 16%, #181c23);
 }
 
-.studio-hub-card.accent-rose {
+.studio-hub-card.hub-rose {
   --hub-accent: #f43f5e;
 }
-.studio-hub-card.accent-teal {
+.studio-hub-card.hub-teal {
   --hub-accent: #14b8a6;
 }
-.studio-hub-card.accent-violet {
+.studio-hub-card.hub-violet {
   --hub-accent: #8b5cf6;
 }
-.studio-hub-card.accent-amber {
+.studio-hub-card.hub-amber {
   --hub-accent: #f59e0b;
 }
-.studio-hub-card.accent-emerald {
+.studio-hub-card.hub-emerald {
   --hub-accent: #10b981;
 }
-.studio-hub-card.accent-sky {
+.studio-hub-card.hub-sky {
   --hub-accent: #0ea5e9;
 }
 

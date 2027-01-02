@@ -122,6 +122,15 @@ export class MediaManager {
   private boundWebContentsSet = new WeakSet<WebContents>();
   private adFilterInstalled = false;
   private ffmpegCache = new Map<string, FfmpegDetectResult>();
+  private language: 'vi' | 'en' = 'vi';
+
+  setLanguage(lang: 'vi' | 'en'): void {
+    this.language = lang === 'en' ? 'en' : 'vi';
+  }
+
+  private msg(vi: string, en: string): string {
+    return this.language === 'en' ? en : vi;
+  }
 
   private callbacks: {
     onVideoState: (state: WebVideoHeartbeat) => void;
@@ -185,7 +194,9 @@ export class MediaManager {
   registerLocalMedia(filePath: string): LocalMediaRegistration {
     const resolved = path.resolve(filePath);
     if (!fs.existsSync(resolved)) {
-      throw new Error(`Không tìm thấy file media: ${resolved}`);
+      throw new Error(
+        this.msg(`Không tìm thấy file media: ${resolved}`, `Media file not found: ${resolved}`)
+      );
     }
     const stat = fs.statSync(resolved);
     const ext = path.extname(resolved).toLowerCase();
@@ -654,11 +665,18 @@ export class MediaManager {
   }): Promise<{ base64: string; ext: 'mp3' }> {
     const filePath = this.localFiles.get(req.token);
     if (!filePath || !fs.existsSync(filePath)) {
-      throw new Error('Không tìm thấy file media local để cắt audio.');
+      throw new Error(
+        this.msg(
+          'Không tìm thấy file media local để cắt audio.',
+          'Local media file not found for audio clipping.'
+        )
+      );
     }
     const det = await this.detectFfmpeg(req.ffmpegPath);
     if (!det.found) {
-      throw new Error('Chưa cài đặt FFmpeg trên máy.');
+      throw new Error(
+        this.msg('Chưa cài đặt FFmpeg trên máy.', 'FFmpeg is not installed or configured.')
+      );
     }
     const start = Math.max(0, req.startSec);
     const duration = Math.max(0.25, Math.min(35, req.endSec - start));
@@ -695,7 +713,11 @@ export class MediaManager {
         } catch {
           // ignore
         }
-        reject(new Error('FFmpeg cắt audio quá thời gian (15s).'));
+        reject(
+          new Error(
+            this.msg('FFmpeg cắt audio quá thời gian (15s).', 'FFmpeg audio clipping timed out (15s).')
+          )
+        );
       }, 15_000);
 
       proc.stdout.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));

@@ -81,7 +81,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
   const knownCount = Object.values(studyStatuses).filter((s) => s === 'known').length;
   const learningCount = Object.values(studyStatuses).filter((s) => s === 'learning').length;
-  const displayVersion = appVersion ? `v${appVersion}` : 'v1.7.4';
+  const displayVersion = appVersion ? `v${appVersion}` : 'v1.7.5';
   const cleanAnimeTitle =
     animeResumeTitle && animeResumeTitle !== 'AnikotoTV' ? animeResumeTitle : '';
 
@@ -213,7 +213,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <section className="studio-hub-grid" aria-label={isVi ? 'Công cụ Immersion' : 'Immersion Studios'}>
           <button
             type="button"
-            className={`studio-hub-card accent-rose asb-launch-btn ${animeResumeActive ? 'is-live' : ''}`}
+            className={`studio-hub-card hub-rose asb-launch-btn ${animeResumeActive ? 'is-live' : ''}`}
             onClick={onOpenVideoStudio}
             title={
               cleanAnimeTitle
@@ -246,7 +246,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
           <button
             type="button"
-            className="studio-hub-card accent-teal jisho-launch-btn"
+            className="studio-hub-card hub-teal jisho-launch-btn"
             onClick={onOpenDictionary}
             title={
               isVi
@@ -270,7 +270,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
           <button
             type="button"
-            className="studio-hub-card accent-violet vn-launch-btn"
+            className="studio-hub-card hub-violet vn-launch-btn"
             onClick={onOpenVnTexthooker}
             title={
               isVi
@@ -293,7 +293,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
           <button
             type="button"
-            className="studio-hub-card accent-amber"
+            className="studio-hub-card hub-amber"
             onClick={onOpenJlptLibrary}
           >
             <div className="studio-hub-icon">
@@ -311,7 +311,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
           <button
             type="button"
-            className="studio-hub-card accent-emerald"
+            className="studio-hub-card hub-emerald"
             onClick={onOpenSrs}
           >
             <div className="studio-hub-icon">
@@ -330,7 +330,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
           <button
             type="button"
-            className="studio-hub-card accent-sky"
+            className="studio-hub-card hub-sky"
             onClick={onOpenMiniGames}
           >
             <div className="studio-hub-icon">

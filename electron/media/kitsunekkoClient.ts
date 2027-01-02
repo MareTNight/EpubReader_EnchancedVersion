@@ -312,12 +312,21 @@ export class KitsunekkoClient {
   private retryDelaysMs: number[];
   private minRequestGapMs: number;
   private timeoutMs: number;
+  private language: 'vi' | 'en' = 'vi';
 
   constructor(userDataDir: string, opts?: KitsunekkoClientOptions) {
     this.cacheFile = path.join(userDataDir, 'kitsunekko-index-cache.json');
     this.retryDelaysMs = opts?.retryDelaysMs ?? [850, 1900, 3800];
     this.minRequestGapMs = opts?.minRequestGapMs ?? 240;
     this.timeoutMs = opts?.timeoutMs ?? 15000;
+  }
+
+  setLanguage(lang: 'vi' | 'en'): void {
+    this.language = lang === 'en' ? 'en' : 'vi';
+  }
+
+  private msg(vi: string, en: string): string {
+    return this.language === 'en' ? en : vi;
   }
 
   private async enqueueKitsunekko<T>(task: () => Promise<T>): Promise<T> {
@@ -463,10 +472,15 @@ export class KitsunekkoClient {
         }
         if (res.status === 503) {
           throw new Error(
-            'Máy chủ Kitsunekko.net đang quá tải tạm thời (HTTP 503) sau nhiều lần thử tự động. Hãy bấm "Thử lại" sau vài giây hoặc chuyển sang nguồn Jimaku.cc.'
+            this.msg(
+              'Máy chủ Kitsunekko.net đang quá tải tạm thời (HTTP 503) sau nhiều lần thử tự động. Hãy bấm "Thử lại" sau vài giây hoặc chuyển sang nguồn Jimaku.cc.',
+              'Kitsunekko.net is temporarily overloaded (HTTP 503) after automatic retries. Click "Retry" in a few seconds or switch to Jimaku.cc.'
+            )
           );
         }
-        throw new Error(`Kitsunekko trả về HTTP ${res.status}`);
+        throw new Error(
+          this.msg(`Kitsunekko trả về HTTP ${res.status}`, `Kitsunekko returned HTTP ${res.status}`)
+        );
       }
       const html = await res.text();
       const entries = parseKitsunekkoIndexHtml(html);
@@ -478,7 +492,12 @@ export class KitsunekkoClient {
             fetchedAt: staleFallback.fetchedAt,
           };
         }
-        throw new Error('Không phân tích được danh sách anime từ Kitsunekko.');
+        throw new Error(
+          this.msg(
+            'Không phân tích được danh sách anime từ Kitsunekko.',
+            'Failed to parse the anime directory list from Kitsunekko.'
+          )
+        );
       }
 
       this.memIndex = { fetchedAt: now, entries };
@@ -504,7 +523,12 @@ export class KitsunekkoClient {
   async listFolder(dirParam: string, fetchFn: typeof fetch): Promise<KitsunekkoFileEntry[]> {
     const cleanDir = (dirParam || '').replace(/^\/+/, '');
     if (!cleanDir.startsWith('subtitles/')) {
-      throw new Error('Đường dẫn thư mục Kitsunekko không hợp lệ.');
+      throw new Error(
+        this.msg(
+          'Đường dẫn thư mục Kitsunekko không hợp lệ.',
+          'Invalid Kitsunekko folder path.'
+        )
+      );
     }
 
     const now = Date.now();
@@ -520,10 +544,18 @@ export class KitsunekkoClient {
         if (cached) return cached.files;
         if (res.status === 503) {
           throw new Error(
-            'Máy chủ Kitsunekko.net đang quá tải tạm thời (HTTP 503) sau 4 lần thử tự động. Hãy bấm "Thử lại" hoặc tìm trực tiếp trên Jimaku.cc.'
+            this.msg(
+              'Máy chủ Kitsunekko.net đang quá tải tạm thời (HTTP 503) sau 4 lần thử tự động. Hãy bấm "Thử lại" hoặc tìm trực tiếp trên Jimaku.cc.',
+              'Kitsunekko.net is temporarily overloaded (HTTP 503) after 4 automatic retries. Click "Retry" or search on Jimaku.cc.'
+            )
           );
         }
-        throw new Error(`Không mở được thư mục Kitsunekko (HTTP ${res.status}).`);
+        throw new Error(
+          this.msg(
+            `Không mở được thư mục Kitsunekko (HTTP ${res.status}).`,
+            `Failed to open Kitsunekko folder (HTTP ${res.status}).`
+          )
+        );
       }
       const html = await res.text();
       const files = parseKitsunekkoFolderHtml(html, cleanDir);
@@ -543,7 +575,12 @@ export class KitsunekkoClient {
   ): Promise<JimakuAnimeEntry[]> {
     const key = (apiKey || '').trim();
     if (!key) {
-      throw new Error('Chưa nhập Jimaku API Key (lấy miễn phí tại jimaku.cc/account).');
+      throw new Error(
+        this.msg(
+          'Chưa nhập Jimaku API Key (lấy miễn phí tại jimaku.cc/account).',
+          'Jimaku API Key is missing (get a free key at jimaku.cc/account).'
+        )
+      );
     }
     const q = (query || '').trim();
     const params = new URLSearchParams({ anime: 'true' });
@@ -560,13 +597,25 @@ export class KitsunekkoClient {
       false
     );
     if (res.status === 401 || res.status === 403) {
-      throw new Error('Jimaku API Key không hợp lệ — vui lòng kiểm tra lại tại jimaku.cc/account.');
+      throw new Error(
+        this.msg(
+          'Jimaku API Key không hợp lệ — vui lòng kiểm tra lại tại jimaku.cc/account.',
+          'Invalid Jimaku API Key — please verify your key at jimaku.cc/account.'
+        )
+      );
     }
     if (res.status === 429) {
-      throw new Error('Jimaku.cc đang giới hạn tần suất (HTTP 429). Vui lòng đợi vài giây rồi thử lại.');
+      throw new Error(
+        this.msg(
+          'Jimaku.cc đang giới hạn tần suất (HTTP 429). Vui lòng đợi vài giây rồi thử lại.',
+          'Jimaku.cc rate limit reached (HTTP 429). Please wait a few seconds and retry.'
+        )
+      );
     }
     if (!res.ok) {
-      throw new Error(`Jimaku API trả về HTTP ${res.status}`);
+      throw new Error(
+        this.msg(`Jimaku API trả về HTTP ${res.status}`, `Jimaku API returned HTTP ${res.status}`)
+      );
     }
     const raw = (await res.json()) as Array<{
       id: number;
@@ -594,10 +643,15 @@ export class KitsunekkoClient {
   ): Promise<KitsunekkoFileEntry[]> {
     const key = (apiKey || '').trim();
     if (!key) {
-      throw new Error('Chưa nhập Jimaku API Key (lấy miễn phí tại jimaku.cc/account).');
+      throw new Error(
+        this.msg(
+          'Chưa nhập Jimaku API Key (lấy miễn phí tại jimaku.cc/account).',
+          'Jimaku API Key is missing (get a free key at jimaku.cc/account).'
+        )
+      );
     }
     if (!Number.isInteger(entryId) || entryId <= 0) {
-      throw new Error('Mã anime Jimaku không hợp lệ.');
+      throw new Error(this.msg('Mã anime Jimaku không hợp lệ.', 'Invalid Jimaku anime entry ID.'));
     }
     const now = Date.now();
     const cached = this.jimakuFilesCache.get(entryId);
@@ -617,13 +671,28 @@ export class KitsunekkoClient {
       false
     );
     if (res.status === 401 || res.status === 403) {
-      throw new Error('Jimaku API Key không hợp lệ — vui lòng kiểm tra lại tại jimaku.cc/account.');
+      throw new Error(
+        this.msg(
+          'Jimaku API Key không hợp lệ — vui lòng kiểm tra lại tại jimaku.cc/account.',
+          'Invalid Jimaku API Key — please verify your key at jimaku.cc/account.'
+        )
+      );
     }
     if (res.status === 429) {
-      throw new Error('Jimaku.cc đang giới hạn tần suất (HTTP 429). Vui lòng đợi vài giây rồi thử lại.');
+      throw new Error(
+        this.msg(
+          'Jimaku.cc đang giới hạn tần suất (HTTP 429). Vui lòng đợi vài giây rồi thử lại.',
+          'Jimaku.cc rate limit reached (HTTP 429). Please wait a few seconds and retry.'
+        )
+      );
     }
     if (!res.ok) {
-      throw new Error(`Không tải được danh sách file từ Jimaku (HTTP ${res.status}).`);
+      throw new Error(
+        this.msg(
+          `Không tải được danh sách file từ Jimaku (HTTP ${res.status}).`,
+          `Failed to load subtitle files from Jimaku (HTTP ${res.status}).`
+        )
+      );
     }
     const raw = (await res.json()) as Array<{
       name: string;
@@ -674,7 +743,12 @@ export class KitsunekkoClient {
     const isKitsunekko = host === 'kitsunekko.net' || host.endsWith('.kitsunekko.net');
     const isJimaku = host === 'jimaku.cc' || host.endsWith('.jimaku.cc');
     if (!isKitsunekko && !isJimaku) {
-      throw new Error('Chỉ cho phép tải phụ đề từ tên miền kitsunekko.net hoặc jimaku.cc.');
+      throw new Error(
+        this.msg(
+          'Chỉ cho phép tải phụ đề từ tên miền kitsunekko.net hoặc jimaku.cc.',
+          'Only subtitle downloads from kitsunekko.net or jimaku.cc are allowed.'
+        )
+      );
     }
 
     const ext = normalizeExt(fileName);
@@ -694,10 +768,18 @@ export class KitsunekkoClient {
     if (!res.ok) {
       if (res.status === 503) {
         throw new Error(
-          'Máy chủ phụ đề đang quá tải tạm thời (HTTP 503). Hãy bấm tải lại sau vài giây.'
+          this.msg(
+            'Máy chủ phụ đề đang quá tải tạm thời (HTTP 503). Hãy bấm tải lại sau vài giây.',
+            'Subtitle server is temporarily overloaded (HTTP 503). Please retry in a few seconds.'
+          )
         );
       }
-      throw new Error(`Tải phụ đề thất bại (HTTP ${res.status}).`);
+      throw new Error(
+        this.msg(
+          `Tải phụ đề thất bại (HTTP ${res.status}).`,
+          `Subtitle download failed (HTTP ${res.status}).`
+        )
+      );
     }
     const arrBuf = await res.arrayBuffer();
     const buf = Buffer.from(arrBuf);
@@ -708,7 +790,12 @@ export class KitsunekkoClient {
 
     const track = parseSubtitleBuffer(buf, fileName);
     if (track.cues.length === 0) {
-      throw new Error(`File "${fileName}" không có dòng phụ đề hợp lệ nào.`);
+      throw new Error(
+        this.msg(
+          `File "${fileName}" không có dòng phụ đề hợp lệ nào.`,
+          `File "${fileName}" contains no valid subtitle lines.`
+        )
+      );
     }
     return {
       kind: 'track',
@@ -737,7 +824,12 @@ export class KitsunekkoClient {
 
     entries.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
     if (entries.length === 0) {
-      throw new Error(`Gói ZIP "${fileName}" không chứa file phụ đề .srt/.ass/.vtt nào.`);
+      throw new Error(
+        this.msg(
+          `Gói ZIP "${fileName}" không chứa file phụ đề .srt/.ass/.vtt nào.`,
+          `ZIP archive "${fileName}" contains no .srt/.ass/.vtt subtitle files.`
+        )
+      );
     }
 
     const zipCacheKey = `zip_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -756,18 +848,33 @@ export class KitsunekkoClient {
   async extractZipSubtitle(zipCacheKey: string, entryPath: string): Promise<ParsedSubtitleTrack> {
     const cached = this.zipCache.get(zipCacheKey);
     if (!cached) {
-      throw new Error('Gói ZIP tạm đã hết hạn, vui lòng mở lại gói phụ đề.');
+      throw new Error(
+        this.msg(
+          'Gói ZIP tạm đã hết hạn, vui lòng mở lại gói phụ đề.',
+          'Cached ZIP archive expired; please reopen the subtitle pack.'
+        )
+      );
     }
     const zip = await JSZip.loadAsync(cached.buffer);
     const entry = zip.file(entryPath);
     if (!entry) {
-      throw new Error(`Không tìm thấy file "${entryPath}" trong gói ZIP.`);
+      throw new Error(
+        this.msg(
+          `Không tìm thấy file "${entryPath}" trong gói ZIP.`,
+          `File "${entryPath}" not found in ZIP archive.`
+        )
+      );
     }
     const data = await entry.async('uint8array');
     const name = path.posix.basename(entryPath);
     const track = parseSubtitleBuffer(data, name);
     if (track.cues.length === 0) {
-      throw new Error(`File "${name}" không chứa dòng phụ đề hợp lệ.`);
+      throw new Error(
+        this.msg(
+          `File "${name}" không chứa dòng phụ đề hợp lệ.`,
+          `File "${name}" contains no valid subtitle lines.`
+        )
+      );
     }
     return track;
   }

@@ -1511,7 +1511,7 @@ export const MiniGamesView: React.FC<MiniGamesViewProps> = ({
                                 }
                               >
                                 {isAnkiDone ? <Check size={13} /> : <Send size={13} />}
-                                {isAnkiDone ? 'Đã add' : 'Anki'}
+                                {isAnkiDone ? (isVi ? 'Đã thêm' : 'Added') : 'Anki'}
                               </button>
                             )}
                           </div>
@@ -2913,7 +2913,13 @@ export const MiniGamesView: React.FC<MiniGamesViewProps> = ({
               </div>
             ) : (
               <div className="sidebar-empty">
-                {loadingPool ? 'Loading grammar pool...' : 'Chưa đủ dữ liệu ngữ pháp cho bộ lọc này.'}
+                {loadingPool
+                  ? isVi
+                    ? 'Đang tải kho ngữ pháp...'
+                    : 'Loading grammar pool...'
+                  : isVi
+                    ? 'Chưa đủ dữ liệu ngữ pháp cho bộ lọc này.'
+                    : 'Not enough grammar entries for this filter.'}
               </div>
             )}
           </div>

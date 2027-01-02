@@ -351,7 +351,8 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
-  }, [settings.theme]);
+    document.documentElement.lang = settings.language;
+  }, [settings.theme, settings.language]);
 
   const handleAnimeSessionSummaryChange = useCallback(
     (sum: { title: string; url: string; hasEpisode: boolean }) => {

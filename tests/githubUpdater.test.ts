@@ -5,6 +5,7 @@ import {
   checkForGitHubUpdate,
   cleanReleaseNotesBody,
   compareSemver,
+  extractLocalizedReleaseNotes,
   fetchGitHubChangelog,
   isAllowedReleaseAssetName,
   isAllowedReleaseDownloadUrl,
@@ -148,9 +149,50 @@ describe('GitHub Releases In-App Updater', () => {
     const failingFetch = (async () => {
       throw new Error('Offline');
     }) as unknown as typeof fetch;
-    const offlineLogs = await fetchGitHubChangelog('1.7.4', failingFetch);
-    expect(offlineLogs.source).toBe('bundled');
-    expect(offlineLogs.entries.length).toBeGreaterThanOrEqual(BUNDLED_CHANGELOG.length);
-    expect(offlineLogs.entries[0].version).toBe('1.7.4');
+    const offlineLogsVi = await fetchGitHubChangelog('1.7.5', failingFetch, 'vi');
+    expect(offlineLogsVi.source).toBe('bundled');
+    expect(offlineLogsVi.entries.length).toBeGreaterThanOrEqual(BUNDLED_CHANGELOG.length);
+    expect(offlineLogsVi.entries[0].version).toBe('1.7.5');
+
+    // English mode MUST strictly return pure English (zero Vietnamese diacritics!) even for legacy Vietnamese GitHub releases
+    const viDiacritic = /[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i;
+    const bilingualBody = [
+      '<!-- lang:vi -->',
+      '### ✨ Tính năng mới',
+      '- Bản cập nhật tiếng Việt',
+      '<!-- /lang:vi -->',
+      '<!-- lang:en -->',
+      '### ✨ New Features',
+      '- Pure English update notes',
+      '<!-- /lang:en -->',
+    ].join('\n');
+
+    expect(extractLocalizedReleaseNotes(bilingualBody, 'en').text).toContain('Pure English update notes');
+    expect(extractLocalizedReleaseNotes(bilingualBody, 'en').text).not.toContain('tiếng Việt');
+    expect(extractLocalizedReleaseNotes(bilingualBody, 'vi').text).toContain('Bản cập nhật tiếng Việt');
+    expect(extractLocalizedReleaseNotes(bilingualBody, 'vi').text).not.toContain('Pure English');
+
+    const enList = parseGitHubReleaseList(
+      [
+        {
+          tag_name: 'v1.7.5',
+          name: 'Ttsu Grammar Reader v1.7.5 (Windows Desktop)',
+          body: bilingualBody,
+        },
+        {
+          tag_name: 'v1.7.4',
+          name: 'Ttsu Grammar Reader v1.7.4 (Windows Desktop)',
+          body: '### ✨ Tính năng mới\n- Nhật ký cập nhật trong app tiếng Việt.',
+        },
+      ],
+      'en'
+    );
+
+    for (const entry of enList) {
+      expect(viDiacritic.test(entry.name), `EN title leaked VI on v${entry.version}: ${entry.name}`).toBe(false);
+      expect(viDiacritic.test(entry.body), `EN body leaked VI on v${entry.version}: ${entry.body}`).toBe(false);
+    }
+    expect(enList.find((e) => e.version === '1.7.5')?.body).toContain('Pure English update notes');
+    expect(enList.find((e) => e.version === '1.7.4')?.body).toContain('In-App Update Logs');
   });
 });

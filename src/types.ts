@@ -1020,7 +1020,7 @@ export interface DesktopApi {
   // In-App GitHub Releases Updater & Update Logs
   getAppVersion: () => Promise<string>;
   checkForUpdate: () => Promise<AppUpdateCheckResult>;
-  getChangelog: () => Promise<ChangelogFetchResult>;
+  getChangelog: (language?: UiLanguage) => Promise<ChangelogFetchResult>;
   openReleasePage: (url?: string) => Promise<boolean>;
   downloadAndInstallUpdate: (req: {
     url: string;

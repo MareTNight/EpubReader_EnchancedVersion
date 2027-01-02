@@ -1293,7 +1293,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {isVi ? '🚀 Cập nhật ứng dụng (GitHub Releases)' : '🚀 App Updates (GitHub Releases)'}
                   </strong>
                   <span className="pill-badge">
-                    v{appVersion || updateInfo?.currentVersion || '1.7.4'}
+                    v{appVersion || updateInfo?.currentVersion || '1.7.5'}
                   </span>
                 </div>
                 <p className="muted-note" style={{ margin: '6px 0 10px' }}>

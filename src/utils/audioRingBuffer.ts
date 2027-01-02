@@ -297,7 +297,12 @@ export class VideoAudioRingBuffer {
     const audioTracks = stream.getAudioTracks();
     if (audioTracks.length === 0) {
       stream.getTracks().forEach((t) => t.stop());
-      throw new Error('Không tìm thấy luồng âm thanh (audio track) từ tab video.');
+      const isVi = typeof document !== 'undefined' && document.documentElement.lang === 'vi';
+      throw new Error(
+        isVi
+          ? 'Không tìm thấy luồng âm thanh (audio track) từ tab video.'
+          : 'No audio track found from the video tab.'
+      );
     }
     // We only need audio; stop video track immediately to save CPU/GPU!
     stream.getVideoTracks().forEach((t) => t.stop());

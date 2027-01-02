@@ -745,8 +745,13 @@ function registerIpcHandlers(): void {
     return checkForGitHubUpdate(app.getVersion(), net.fetch.bind(net) as unknown as typeof fetch);
   });
 
-  ipcMain.handle('updater:getChangelog', async () => {
-    return fetchGitHubChangelog(app.getVersion(), net.fetch.bind(net) as unknown as typeof fetch);
+  ipcMain.handle('updater:getChangelog', async (_e, language?: 'vi' | 'en') => {
+    const lang = language === 'en' || language === 'vi' ? language : studyStore.getSettings().language || 'vi';
+    return fetchGitHubChangelog(
+      app.getVersion(),
+      net.fetch.bind(net) as unknown as typeof fetch,
+      lang
+    );
   });
 
   ipcMain.handle('updater:openReleasePage', async (_e, url?: string) => {
@@ -963,8 +968,10 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('asb:openLocalMediaDialog', async () => {
     const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const isVi = studyStore.getSettings().language === 'vi';
+    mediaManager.setLanguage(isVi ? 'vi' : 'en');
     const res = await dialog.showOpenDialog(win!, {
-      title: 'Chọn Video / Audio Anime Local',
+      title: isVi ? 'Chọn Video / Audio Anime Local' : 'Select Local Anime Video / Audio',
       properties: ['openFile'],
       filters: [
         {
@@ -977,14 +984,19 @@ function registerIpcHandlers(): void {
     return mediaManager.registerLocalMedia(res.filePaths[0]);
   });
 
-  ipcMain.handle('asb:registerLocalMediaPath', (_e, filePath: string) =>
-    mediaManager.registerLocalMedia(filePath)
-  );
+  ipcMain.handle('asb:registerLocalMediaPath', (_e, filePath: string) => {
+    mediaManager.setLanguage(studyStore.getSettings().language === 'en' ? 'en' : 'vi');
+    return mediaManager.registerLocalMedia(filePath);
+  });
 
   ipcMain.handle('asb:openSubtitleDialog', async () => {
     const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const isVi = studyStore.getSettings().language === 'vi';
+    kitsunekkoClient.setLanguage(isVi ? 'vi' : 'en');
     const res = await dialog.showOpenDialog(win!, {
-      title: 'Chọn File Phụ Đề (.srt, .ass, .ssa, .vtt, .zip)',
+      title: isVi
+        ? 'Chọn File Phụ Đề (.srt, .ass, .ssa, .vtt, .zip)'
+        : 'Select Subtitle File (.srt, .ass, .ssa, .vtt, .zip)',
       properties: ['openFile'],
       filters: [{ name: 'Subtitles & ZIP Packs', extensions: ['srt', 'ass', 'ssa', 'vtt', 'zip'] }],
     });
@@ -999,9 +1011,13 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('asb:loadSubtitlePath', async (_e, filePath: string) => {
+    const isVi = studyStore.getSettings().language === 'vi';
+    kitsunekkoClient.setLanguage(isVi ? 'vi' : 'en');
     const resolved = path.resolve(filePath);
     if (!fs.existsSync(resolved)) {
-      throw new Error(`Không tìm thấy file phụ đề: ${resolved}`);
+      throw new Error(
+        isVi ? `Không tìm thấy file phụ đề: ${resolved}` : `Subtitle file not found: ${resolved}`
+      );
     }
     const buf = fs.readFileSync(resolved);
     const name = path.basename(resolved);
@@ -1014,6 +1030,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'asb:parseSubtitleBuffer',
     async (_e, fileName: string, arrayBuf: ArrayBuffer) => {
+      kitsunekkoClient.setLanguage(studyStore.getSettings().language === 'en' ? 'en' : 'vi');
       const buf = Buffer.from(arrayBuf);
       if (fileName.toLowerCase().endsWith('.zip')) {
         return kitsunekkoClient.inspectZipBuffer(buf, fileName, '');
@@ -1022,30 +1039,49 @@ function registerIpcHandlers(): void {
     }
   );
 
-  ipcMain.handle('asb:extractZipSubtitle', (_e, zipCacheKey: string, entryPath: string) =>
-    kitsunekkoClient.extractZipSubtitle(zipCacheKey, entryPath)
-  );
+  ipcMain.handle('asb:extractZipSubtitle', (_e, zipCacheKey: string, entryPath: string) => {
+    kitsunekkoClient.setLanguage(studyStore.getSettings().language === 'en' ? 'en' : 'vi');
+    return kitsunekkoClient.extractZipSubtitle(zipCacheKey, entryPath);
+  });
 
-  ipcMain.handle('asb:kitsunekkoIndex', (_e, forceRefresh?: boolean) =>
-    kitsunekkoClient.getIndex(net.fetch.bind(net) as unknown as typeof fetch, Boolean(forceRefresh))
-  );
+  ipcMain.handle('asb:kitsunekkoIndex', (_e, forceRefresh?: boolean) => {
+    kitsunekkoClient.setLanguage(studyStore.getSettings().language === 'en' ? 'en' : 'vi');
+    return kitsunekkoClient.getIndex(
+      net.fetch.bind(net) as unknown as typeof fetch,
+      Boolean(forceRefresh)
+    );
+  });
 
-  ipcMain.handle('asb:kitsunekkoListFolder', (_e, dirParam: string) =>
-    kitsunekkoClient.listFolder(dirParam, net.fetch.bind(net) as unknown as typeof fetch)
-  );
+  ipcMain.handle('asb:kitsunekkoListFolder', (_e, dirParam: string) => {
+    kitsunekkoClient.setLanguage(studyStore.getSettings().language === 'en' ? 'en' : 'vi');
+    return kitsunekkoClient.listFolder(dirParam, net.fetch.bind(net) as unknown as typeof fetch);
+  });
 
-  ipcMain.handle('asb:kitsunekkoDownload', (_e, fileUrl: string, fileName: string) =>
-    kitsunekkoClient.downloadFile(fileUrl, fileName, net.fetch.bind(net) as unknown as typeof fetch)
-  );
+  ipcMain.handle('asb:kitsunekkoDownload', (_e, fileUrl: string, fileName: string) => {
+    kitsunekkoClient.setLanguage(studyStore.getSettings().language === 'en' ? 'en' : 'vi');
+    return kitsunekkoClient.downloadFile(
+      fileUrl,
+      fileName,
+      net.fetch.bind(net) as unknown as typeof fetch
+    );
+  });
 
   ipcMain.handle('asb:jimakuSearch', (_e, query: string, apiKey?: string) => {
-    const key = (apiKey ?? studyStore.getSettings().videoStudioSettings?.jimakuApiKey ?? '').trim();
+    const cfg = studyStore.getSettings();
+    kitsunekkoClient.setLanguage(cfg.language === 'en' ? 'en' : 'vi');
+    const key = (apiKey ?? cfg.videoStudioSettings?.jimakuApiKey ?? '').trim();
     return kitsunekkoClient.jimakuSearch(query, key, net.fetch.bind(net) as unknown as typeof fetch);
   });
 
   ipcMain.handle('asb:jimakuListFiles', (_e, entryId: number, apiKey?: string) => {
-    const key = (apiKey ?? studyStore.getSettings().videoStudioSettings?.jimakuApiKey ?? '').trim();
-    return kitsunekkoClient.jimakuListFiles(entryId, key, net.fetch.bind(net) as unknown as typeof fetch);
+    const cfg = studyStore.getSettings();
+    kitsunekkoClient.setLanguage(cfg.language === 'en' ? 'en' : 'vi');
+    const key = (apiKey ?? cfg.videoStudioSettings?.jimakuApiKey ?? '').trim();
+    return kitsunekkoClient.jimakuListFiles(
+      entryId,
+      key,
+      net.fetch.bind(net) as unknown as typeof fetch
+    );
   });
 
   ipcMain.handle('asb:bindGuestWebContents', (_e, wcId: number) =>
@@ -1093,8 +1129,11 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('asb:pickFfmpegPath', async () => {
     const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const isVi = studyStore.getSettings().language === 'vi';
     const res = await dialog.showOpenDialog(win!, {
-      title: 'Chọn file thực thi ffmpeg.exe (Tùy chọn)',
+      title: isVi
+        ? 'Chọn file thực thi ffmpeg.exe (Tùy chọn)'
+        : 'Select ffmpeg.exe executable (Optional)',
       properties: ['openFile'],
       filters: [{ name: 'FFmpeg Executable', extensions: ['exe'] }],
     });
@@ -1116,6 +1155,7 @@ function registerIpcHandlers(): void {
     'asb:clipLocalAudioFfmpeg',
     (_e, req: { token: string; startSec: number; endSec: number; ffmpegPath?: string }) => {
       const cfg = studyStore.getSettings();
+      mediaManager.setLanguage(cfg.language === 'en' ? 'en' : 'vi');
       return mediaManager.clipLocalAudioFfmpeg({
         ...req,
         ffmpegPath: req.ffmpegPath || cfg.videoStudioSettings?.ffmpegPath,

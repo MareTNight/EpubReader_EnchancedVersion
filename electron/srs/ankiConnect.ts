@@ -734,7 +734,7 @@ export async function pushCardToAnki(
   if (!config.deckName || !config.modelName) {
     return {
       status: 'error',
-      error: 'Chưa chọn Deck hoặc Note Type trong Cài đặt AnkiConnect.',
+      error: 'Deck or Note Type is not selected in AnkiConnect Settings.',
     };
   }
 
