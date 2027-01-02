@@ -97,6 +97,9 @@ export interface VideoStudioSettings {
   defaultSentenceAudioSource: 'clip' | 'tts';
   ffmpegPath: string;
   jimakuApiKey?: string;
+  lastSessionUrl?: string;
+  lastSessionTitle?: string;
+  lastSessionOffsetMs?: number;
 }
 
 export interface SubtitleCue {
@@ -1014,9 +1017,10 @@ export interface DesktopApi {
     updatedBooks: number;
   }>;
 
-  // In-App GitHub Releases Updater
+  // In-App GitHub Releases Updater & Update Logs
   getAppVersion: () => Promise<string>;
   checkForUpdate: () => Promise<AppUpdateCheckResult>;
+  getChangelog: () => Promise<ChangelogFetchResult>;
   openReleasePage: (url?: string) => Promise<boolean>;
   downloadAndInstallUpdate: (req: {
     url: string;
@@ -1142,6 +1146,23 @@ export interface AppUpdateCheckResult {
   setupAsset?: UpdateAssetInfo;
   portableAsset?: UpdateAssetInfo;
   isPortableRuntime: boolean;
+  error?: string;
+}
+
+export interface ReleaseLogEntry {
+  version: string;
+  tag: string;
+  name: string;
+  publishedAt: string;
+  body: string;
+  url: string;
+  isPrerelease: boolean;
+}
+
+export interface ChangelogFetchResult {
+  currentVersion: string;
+  entries: ReleaseLogEntry[];
+  source: 'github' | 'bundled';
   error?: string;
 }
 

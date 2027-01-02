@@ -16,6 +16,7 @@ import { CustomBackgroundLayer } from './components/CustomBackgroundLayer';
 import { Live2DCompanion } from './components/Live2DCompanion';
 import { AudioControlBar } from './components/AudioControlBar';
 import { extractFocusedSentence } from './utils/contextSnippet';
+import { isAnimeEpisodeUrl, loadPersistedAnimeSession } from './utils/animeSessionStorage';
 
 const ReaderView = lazy(() =>
   import('./components/ReaderView').then((m) => ({ default: m.ReaderView }))
@@ -43,6 +44,24 @@ const VideoImmersionView = lazy(() =>
 const DictionaryView = lazy(() =>
   import('./components/DictionaryView').then((m) => ({ default: m.DictionaryView }))
 );
+const ChangelogModal = lazy(() =>
+  import('./components/ChangelogModal').then((m) => ({ default: m.ChangelogModal }))
+);
+
+function compareSemverApp(a: string, b: string): number {
+  const pa = String(a || '')
+    .replace(/^v/i, '')
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '')
+    .replace(/^v/i, '')
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+  }
+  return 0;
+}
 
 const LazyViewFallback: React.FC = () => (
   <div className="app-lazy-loading" role="status" aria-busy="true">
@@ -94,6 +113,19 @@ export const App: React.FC = () => {
   const [gamesOpen, setGamesOpen] = useState(false);
   const [vnOpen, setVnOpen] = useState(false);
   const [videoStudioOpen, setVideoStudioOpen] = useState(false);
+  const [hasOpenedVideoStudio, setHasOpenedVideoStudio] = useState(false);
+  const [animeSessionBadge, setAnimeSessionBadge] = useState<{
+    title: string;
+    hasEpisode: boolean;
+  }>(() => {
+    const s = loadPersistedAnimeSession();
+    return s
+      ? {
+          title: s.title,
+          hasEpisode: isAnimeEpisodeUrl(s.url) || Boolean(s.primaryTrack),
+        }
+      : { title: '', hasEpisode: false };
+  });
   const [dictOpen, setDictOpen] = useState(false);
   const [dictInitialQuery, setDictInitialQuery] = useState('');
   const [gamesLaunch, setGamesLaunch] = useState<{ game?: GameId; source?: SourceMode }>({});
@@ -105,13 +137,14 @@ export const App: React.FC = () => {
   const [vocabDictInfo, setVocabDictInfo] = useState<VocabDictionaryInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // In-App GitHub Releases Updater state
+  // In-App GitHub Releases Updater & Update Logs state
   const [appVersion, setAppVersion] = useState<string>('');
   const [updateInfo, setUpdateInfo] = useState<AppUpdateCheckResult | null>(null);
   const [updateChecking, setUpdateChecking] = useState(false);
   const [updateInstalling, setUpdateInstalling] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<UpdateDownloadProgress | null>(null);
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
 
   // SRS & External AnkiConnect state
   const [minedKeys, setMinedKeys] = useState<Set<string>>(new Set());
@@ -195,15 +228,39 @@ export const App: React.FC = () => {
     ])
       .then(([lib, cfg, statuses, vStatuses]) => {
         setBooks(lib);
-        setSettings({ ...FALLBACK_SETTINGS, ...cfg });
+        const merged = { ...FALLBACK_SETTINGS, ...cfg };
+        setSettings(merged);
         setStudyStatuses(statuses);
         setVocabStatuses(vStatuses);
+        const savedUrl = merged.videoStudioSettings?.lastSessionUrl || '';
+        const savedTitle = merged.videoStudioSettings?.lastSessionTitle || '';
+        if (savedUrl && isAnimeEpisodeUrl(savedUrl, merged.videoStudioSettings?.homeUrl)) {
+          setAnimeSessionBadge((prev) =>
+            prev.hasEpisode ? prev : { title: savedTitle || 'AnikotoTV', hasEpisode: true }
+          );
+        }
       })
       .catch(console.error);
 
     window.desktopApi.getDictionaryInfo().then(setDictInfo).catch(console.error);
     window.desktopApi.getVocabDictionaryInfo().then(setVocabDictInfo).catch(console.error);
-    window.desktopApi.getAppVersion?.().then(setAppVersion).catch(() => {});
+    window.desktopApi
+      .getAppVersion?.()
+      .then((ver) => {
+        setAppVersion(ver);
+        if (!ver) return;
+        try {
+          const seenKey = 'ttsu_last_seen_changelog_ver_v1';
+          const prevSeen = localStorage.getItem(seenKey);
+          if (prevSeen && compareSemverApp(ver, prevSeen) > 0) {
+            setChangelogOpen(true);
+          }
+          localStorage.setItem(seenKey, ver);
+        } catch {
+          // ignore storage errors
+        }
+      })
+      .catch(() => {});
     refreshSrsMeta();
   }, [refreshSrsMeta]);
 
@@ -295,6 +352,17 @@ export const App: React.FC = () => {
   useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
   }, [settings.theme]);
+
+  const handleAnimeSessionSummaryChange = useCallback(
+    (sum: { title: string; url: string; hasEpisode: boolean }) => {
+      setAnimeSessionBadge((prev) =>
+        prev.title === sum.title && prev.hasEpisode === sum.hasEpisode
+          ? prev
+          : { title: sum.title, hasEpisode: sum.hasEpisode }
+      );
+    },
+    []
+  );
 
   const openDictionary = useCallback((initialQuery?: string) => {
     const sel = (window.getSelection?.()?.toString() || '').trim().slice(0, 48);
@@ -610,9 +678,9 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 className="btn btn-ghost btn-sm"
-                onClick={() => window.desktopApi.openReleasePage?.(updateInfo.releaseUrl)}
+                onClick={() => setChangelogOpen(true)}
               >
-                {settings.language === 'vi' ? 'Xem thay đổi' : 'Release Notes'}
+                {settings.language === 'vi' ? '📜 Xem nhật ký cập nhật' : '📜 Update Logs'}
               </button>
               {!updateInstalling && (
                 <button
@@ -635,28 +703,42 @@ export const App: React.FC = () => {
           </div>
         )}
 
+        {/* Keep-Alive Anime Studio Layer: preserves AnikotoTV tab, episode, subtitles & offset instantly! */}
+        {hasOpenedVideoStudio && (
+          <div
+            className="asb-keepalive-layer"
+            style={{ display: videoStudioOpen ? 'flex' : 'none' }}
+            aria-hidden={!videoStudioOpen}
+          >
+            <Suspense fallback={<LazyViewFallback />}>
+              <VideoImmersionView
+                active={videoStudioOpen}
+                settings={settings}
+                studyStatuses={studyStatuses}
+                vocabStatuses={vocabStatuses}
+                dictReady={Boolean(dictInfo?.loaded)}
+                vocabReady={Boolean(vocabDictInfo?.loaded)}
+                minedKeys={minedKeys}
+                ankiAddedKeys={ankiAddedKeys}
+                ankiPendingKeys={ankiPendingKeys}
+                onSessionSummaryChange={handleAnimeSessionSummaryChange}
+                onBack={() => {
+                  setVideoStudioOpen(false);
+                  refreshSrsMeta();
+                }}
+                onUpdateSettings={handleUpdateSettings}
+                onSetStudyStatus={handleSetStudyStatus}
+                onSetVocabStatus={handleSetVocabStatus}
+                onMineCard={handleMineCard}
+                onCompanionReact={triggerCompanion}
+              />
+            </Suspense>
+          </div>
+        )}
+
+        {!videoStudioOpen && (
         <Suspense fallback={<LazyViewFallback />}>
-        {videoStudioOpen ? (
-          <VideoImmersionView
-            settings={settings}
-            studyStatuses={studyStatuses}
-            vocabStatuses={vocabStatuses}
-            dictReady={Boolean(dictInfo?.loaded)}
-            vocabReady={Boolean(vocabDictInfo?.loaded)}
-            minedKeys={minedKeys}
-            ankiAddedKeys={ankiAddedKeys}
-            ankiPendingKeys={ankiPendingKeys}
-            onBack={() => {
-              setVideoStudioOpen(false);
-              refreshSrsMeta();
-            }}
-            onUpdateSettings={handleUpdateSettings}
-            onSetStudyStatus={handleSetStudyStatus}
-            onSetVocabStatus={handleSetVocabStatus}
-            onMineCard={handleMineCard}
-            onCompanionReact={triggerCompanion}
-          />
-        ) : vnOpen ? (
+        {vnOpen ? (
           <VnTexthookerView
             settings={settings}
             studyStatuses={studyStatuses}
@@ -767,9 +849,17 @@ export const App: React.FC = () => {
             studyStatuses={studyStatuses}
             dictInfo={dictInfo}
             dueCardsCount={dueCardsCount}
+            appVersion={appVersion}
+            hasUpdate={Boolean(updateInfo?.hasUpdate)}
+            latestVersion={updateInfo?.latestVersion}
+            animeResumeActive={hasOpenedVideoStudio || animeSessionBadge.hasEpisode}
+            animeResumeTitle={animeSessionBadge.title}
             onOpenBook={setActiveBook}
             onOpenDictionary={() => openDictionary('')}
-            onOpenVideoStudio={() => setVideoStudioOpen(true)}
+            onOpenVideoStudio={() => {
+              setHasOpenedVideoStudio(true);
+              setVideoStudioOpen(true);
+            }}
             onOpenVnTexthooker={() => setVnOpen(true)}
             onOpenSrs={() => setSrsOpen(true)}
             onOpenJlptLibrary={() => setJlptOpen(true)}
@@ -782,12 +872,14 @@ export const App: React.FC = () => {
             onImportSample={handleImportSample}
             onDeleteBook={handleDeleteBook}
             onOpenSettings={() => setSettingsOpen(true)}
+            onOpenChangelog={() => setChangelogOpen(true)}
             onToggleLanguage={() =>
               handleUpdateSettings({ language: settings.language === 'vi' ? 'en' : 'vi' })
             }
           />
         )}
         </Suspense>
+        )}
       </div>
 
       <div style={videoStudioOpen ? { display: 'none' } : undefined}>
@@ -852,11 +944,28 @@ export const App: React.FC = () => {
             updateProgress={updateProgress}
             onCheckForUpdate={() => handleCheckForUpdate(false)}
             onInstallUpdate={handleInstallUpdate}
+            onOpenChangelog={() => setChangelogOpen(true)}
             onUpdateSettings={handleUpdateSettings}
             onImportDictionary={handleImportDictionary}
             onResetDictionary={handleResetDictionary}
             onBackupImported={reloadUserData}
             onClose={() => setSettingsOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {changelogOpen && (
+        <Suspense fallback={null}>
+          <ChangelogModal
+            language={settings.language}
+            appVersion={appVersion}
+            updateInfo={updateInfo}
+            updateChecking={updateChecking}
+            updateInstalling={updateInstalling}
+            updateProgress={updateProgress}
+            onCheckForUpdate={() => handleCheckForUpdate(false)}
+            onInstallUpdate={handleInstallUpdate}
+            onClose={() => setChangelogOpen(false)}
           />
         </Suspense>
       )}

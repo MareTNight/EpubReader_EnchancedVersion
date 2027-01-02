@@ -26,6 +26,12 @@ import {
   VideoAudioRingBuffer,
 } from '../src/utils/audioRingBuffer';
 import {
+  isAnimeEpisodeUrl,
+  isPersistableAnimeUrl,
+  parseAnimeSession,
+  serializeAnimeSession,
+} from '../src/utils/animeSessionStorage';
+import {
   pushCardToAnki,
   type AnkiConnectConfig,
 } from '../electron/srs/ankiConnect';
@@ -527,5 +533,43 @@ describe('Kitsunekko HTTP 503 Auto-Retry, Caching & Jimaku.cc Official API', () 
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('AnikotoTV / Anime Studio Persistent Session Storage', () => {
+  it('validates persistable anime URLs and distinguishes episode pages from homepage', () => {
+    expect(isPersistableAnimeUrl('https://anikototv.bz/watch/frieren/ep-12')).toBe(true);
+    expect(isPersistableAnimeUrl('https://accounts.google.com/v3/signin')).toBe(false);
+    expect(isPersistableAnimeUrl('about:blank')).toBe(false);
+
+    expect(isAnimeEpisodeUrl('https://anikototv.bz/watch/frieren/ep-12')).toBe(true);
+    expect(isAnimeEpisodeUrl('https://anikototv.bz/')).toBe(false);
+    expect(isAnimeEpisodeUrl('https://anikototv.bz/home')).toBe(false);
+  });
+
+  it('serializes and restores URL, title, subtitles, and offset while handling corrupt payloads safely', () => {
+    const track = parseSubtitleContent(
+      '1\n00:00:01,000 --> 00:00:03,500\nフリーレン、行くよ！\n',
+      'frieren_12.srt'
+    );
+    const raw = serializeAnimeSession({
+      url: 'https://anikototv.bz/watch/frieren/ep-12',
+      title: 'Sousou no Frieren EP 12',
+      offsetMs: -400,
+      primaryTrack: track,
+      secondaryTrack: null,
+    });
+    expect(raw).toBeTruthy();
+
+    const restored = parseAnimeSession(raw);
+    expect(restored).not.toBeNull();
+    expect(restored!.url).toBe('https://anikototv.bz/watch/frieren/ep-12');
+    expect(restored!.title).toBe('Sousou no Frieren EP 12');
+    expect(restored!.offsetMs).toBe(-400);
+    expect(restored!.primaryTrack?.fileName).toBe('frieren_12.srt');
+    expect(restored!.primaryTrack?.cues).toHaveLength(1);
+
+    expect(parseAnimeSession('{invalid json')).toBeNull();
+    expect(parseAnimeSession(JSON.stringify({ url: 'javascript:alert(1)' }))).toBeNull();
   });
 });

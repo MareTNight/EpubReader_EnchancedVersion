@@ -62,6 +62,9 @@ export interface VideoStudioSettings {
   defaultSentenceAudioSource: 'clip' | 'tts';
   ffmpegPath: string;
   jimakuApiKey?: string;
+  lastSessionUrl?: string;
+  lastSessionTitle?: string;
+  lastSessionOffsetMs?: number;
 }
 
 export const DEFAULT_VIDEO_STUDIO_SETTINGS: VideoStudioSettings = {

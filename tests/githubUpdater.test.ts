@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALLOWED_DOWNLOAD_PREFIX,
+  BUNDLED_CHANGELOG,
   checkForGitHubUpdate,
+  cleanReleaseNotesBody,
   compareSemver,
+  fetchGitHubChangelog,
   isAllowedReleaseAssetName,
   isAllowedReleaseDownloadUrl,
+  parseGitHubReleaseList,
   parseGitHubReleaseResponse,
 } from '../electron/updater/githubUpdater';
 
@@ -86,5 +90,67 @@ describe('GitHub Releases In-App Updater', () => {
     expect(res.hasUpdate).toBe(false);
     expect(res.currentVersion).toBe('1.4.2');
     expect(res.error).toContain('ENOTFOUND');
+  });
+
+  it('strips repetitive Windows install boilerplate and parses GitHub release logs with offline fallback', async () => {
+    const cleaned = cleanReleaseNotesBody(
+      [
+        '### ✨ New Features',
+        '- Added Update Logs modal',
+        '',
+        '### ⚡ Cài đặt nhanh 1-Click cho Windows (Recommended)',
+        '- Tải file Setup.exe bên dưới.',
+      ].join('\n')
+    );
+    expect(cleaned).toContain('Added Update Logs modal');
+    expect(cleaned).not.toContain('Cài đặt nhanh 1-Click');
+
+    const boilerplateOnly = cleanReleaseNotesBody(
+      [
+        '### ⚡ Cài đặt nhanh 1-Click cho Windows (Recommended)',
+        '- Tải file Setup.exe bên dưới.',
+        '',
+        '**Full Changelog**: https://github.com/MareTNight/EpubReader_EnchancedVersion/compare/v1.7.2...v1.7.3',
+      ].join('\n')
+    );
+    expect(boilerplateOnly).toBe('');
+
+    const list = parseGitHubReleaseList([
+      {
+        tag_name: 'v1.8.0',
+        name: 'Ttsu Grammar Reader v1.8.0 (Windows Desktop)',
+        html_url: 'https://github.com/MareTNight/EpubReader_EnchancedVersion/releases/tag/v1.8.0',
+        published_at: '2027-02-01T10:00:00Z',
+        body: '### ✨ Big Update\n- Brand new cloud sync feature with real-time backup.',
+      },
+      {
+        tag_name: 'v1.7.3',
+        name: 'Ttsu Grammar Reader v1.7.3 (Windows Desktop)',
+        html_url: 'https://github.com/MareTNight/EpubReader_EnchancedVersion/releases/tag/v1.7.3',
+        published_at: '2027-01-02T11:15:00Z',
+        body: '### ⚡ Cài đặt nhanh 1-Click cho Windows (Recommended)\n- Tải Setup\n\n**Full Changelog**: https://github.com/x',
+      },
+      {
+        tag_name: 'v1.7.9-draft',
+        draft: true,
+        body: 'Should be skipped',
+      },
+    ]);
+    expect(list[0].version).toBe('1.8.0');
+    expect(list[0].body).toContain('Brand new cloud sync');
+    const v173 = list.find((e) => e.version === '1.7.3');
+    expect(v173?.body).toContain('Kitsunekko folder HTTP 503');
+    expect(v173?.body).not.toContain('Cài đặt nhanh 1-Click');
+    expect(list.some((e) => e.version === '1.7.9-draft')).toBe(false);
+    expect(list.some((e) => e.version === '1.7.4')).toBe(true);
+
+    // Offline fallback returns bundled changelog sorted newest first
+    const failingFetch = (async () => {
+      throw new Error('Offline');
+    }) as unknown as typeof fetch;
+    const offlineLogs = await fetchGitHubChangelog('1.7.4', failingFetch);
+    expect(offlineLogs.source).toBe('bundled');
+    expect(offlineLogs.entries.length).toBeGreaterThanOrEqual(BUNDLED_CHANGELOG.length);
+    expect(offlineLogs.entries[0].version).toBe('1.7.4');
   });
 });

@@ -64,6 +64,13 @@ import {
 } from '../../electron/media/subtitleParser';
 import { scanTextAtPoint, selectScannedRange } from '../epub/pageExtractor';
 import { VideoAudioRingBuffer } from '../utils/audioRingBuffer';
+import {
+  isAnimeEpisodeUrl,
+  isPersistableAnimeUrl,
+  loadPersistedAnimeSession,
+  sanitizeAnimeTitle,
+  savePersistedAnimeSession,
+} from '../utils/animeSessionStorage';
 import { HoverVocabPopup } from './HoverVocabPopup';
 import { GrammarSidebar } from './GrammarSidebar';
 import { VocabTab } from './VocabTab';
@@ -84,6 +91,7 @@ interface ElectronWebviewHandle extends HTMLElement {
 }
 
 interface VideoImmersionViewProps {
+  active?: boolean;
   settings: AppSettings;
   studyStatuses: Record<string, StudyStatus>;
   vocabStatuses: Record<string, StudyStatus>;
@@ -93,6 +101,7 @@ interface VideoImmersionViewProps {
   ankiAddedKeys?: Set<string>;
   ankiPendingKeys?: Set<string>;
   onBack: () => void;
+  onSessionSummaryChange?: (summary: { title: string; url: string; hasEpisode: boolean }) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onSetStudyStatus: (key: string, status: StudyStatus) => void;
   onSetVocabStatus: (vocabId: string, status: StudyStatus) => void;
@@ -319,6 +328,7 @@ const SubtitleScriptList = React.memo<SubtitleScriptListProps>(
 SubtitleScriptList.displayName = 'SubtitleScriptList';
 
 export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
+  active = true,
   settings,
   studyStatuses,
   vocabStatuses,
@@ -328,6 +338,7 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
   ankiAddedKeys,
   ankiPendingKeys,
   onBack,
+  onSessionSummaryChange,
   onUpdateSettings,
   onSetStudyStatus,
   onSetVocabStatus,
@@ -340,6 +351,26 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     [settings.videoStudioSettings]
   );
 
+  // Restore last AnikotoTV / Web anime session (localStorage + crash-proof study-state.json fallback)
+  const restoredSessionRef = useRef(loadPersistedAnimeSession());
+  const initialSession = restoredSessionRef.current;
+  const initialHomeUrl = cfg.homeUrl || 'https://anikototv.bz/';
+  const initialUrl =
+    initialSession && isPersistableAnimeUrl(initialSession.url)
+      ? initialSession.url
+      : cfg.lastSessionUrl && isPersistableAnimeUrl(cfg.lastSessionUrl)
+        ? cfg.lastSessionUrl
+        : initialHomeUrl;
+  const initialTitle =
+    initialSession?.title ||
+    (cfg.lastSessionTitle ? sanitizeAnimeTitle(cfg.lastSessionTitle, initialUrl) : 'AnikotoTV');
+  const initialOffsetMs =
+    typeof initialSession?.offsetMs === 'number'
+      ? initialSession.offsetMs
+      : typeof cfg.lastSessionOffsetMs === 'number'
+        ? cfg.lastSessionOffsetMs
+        : 0;
+
   const patchCfg = useCallback(
     (patch: Partial<VideoStudioSettings>) => {
       onUpdateSettings({
@@ -348,12 +379,17 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     },
     [cfg, onUpdateSettings]
   );
+  const patchCfgRef = useRef(patchCfg);
+  patchCfgRef.current = patchCfg;
+  const lastSyncedDiskMetaRef = useRef(
+    `${cfg.lastSessionUrl || ''}|${cfg.lastSessionTitle || ''}|${cfg.lastSessionOffsetMs ?? 0}`
+  );
 
   // Source Mode: Web Anime Streaming vs Local Video/Audio
   const [sourceMode, setSourceMode] = useState<'web' | 'local'>('web');
-  const [webviewUrl, setWebviewUrl] = useState(cfg.homeUrl || 'https://anikototv.bz/');
-  const [urlBarInput, setUrlBarInput] = useState(cfg.homeUrl || 'https://anikototv.bz/');
-  const [pageTitle, setPageTitle] = useState('AnikotoTV');
+  const [webviewUrl, setWebviewUrl] = useState(initialUrl);
+  const [urlBarInput, setUrlBarInput] = useState(initialUrl);
+  const [pageTitle, setPageTitle] = useState(initialTitle);
   const [webviewReady, setWebviewReady] = useState(false);
   const [blockedPopups, setBlockedPopups] = useState(0);
 
@@ -373,20 +409,39 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     height: 600,
   });
 
-  // Subtitles: Primary (Japanese) + Optional Secondary
-  const [primaryTrack, setPrimaryTrack] = useState<ParsedSubtitleTrack | null>(null);
-  const [secondaryTrack, setSecondaryTrack] = useState<ParsedSubtitleTrack | null>(null);
-  const [offsetMs, setOffsetMs] = useState(0);
+  // Subtitles: Primary (Japanese) + Optional Secondary (seeded from saved session if matching episode)
+  const [primaryTrack, setPrimaryTrack] = useState<ParsedSubtitleTrack | null>(
+    () => initialSession?.primaryTrack ?? null
+  );
+  const [secondaryTrack, setSecondaryTrack] = useState<ParsedSubtitleTrack | null>(
+    () => initialSession?.secondaryTrack ?? null
+  );
+  const [offsetMs, setOffsetMs] = useState(() => initialOffsetMs);
   const [blurPrimarySub, setBlurPrimarySub] = useState(false);
   const [showSecondarySub, setShowSecondarySub] = useState(true);
   const [loopCueId, setLoopCueId] = useState<number | null>(null);
   const [scriptSearch, setScriptSearch] = useState('');
   const [autoScrollScript, setAutoScrollScript] = useState(true);
-  const [selectedCueIndex, setSelectedCueIndex] = useState<number>(-1);
+  const [selectedCueIndex, setSelectedCueIndex] = useState<number>(() =>
+    initialSession?.primaryTrack ? 0 : -1
+  );
 
   // Track which anime/episode route the loaded subtitles belong to (for Bug 4 auto-clear!)
-  const loadedSubRouteRef = useRef<string>('');
-  const suppressAutoClearUntilRef = useRef<number>(0);
+  const loadedSubRouteRef = useRef<string>(
+    initialSession?.primaryTrack || initialSession?.secondaryTrack
+      ? initialSession.routeKey || getEpisodeRouteKey(initialUrl)
+      : ''
+  );
+  const suppressAutoClearUntilRef = useRef<number>(
+    initialSession?.primaryTrack || initialSession?.secondaryTrack ? Date.now() + 4500 : 0
+  );
+  const liveUrlRef = useRef<string>(initialUrl);
+  liveUrlRef.current = urlBarInput;
+  const pageTitleRef = useRef<string>(pageTitle);
+  pageTitleRef.current = pageTitle;
+  const offsetMsRef = useRef<number>(offsetMs);
+  offsetMsRef.current = offsetMs;
+  const prevActiveRef = useRef<boolean>(active);
   const primaryTrackRef = useRef<ParsedSubtitleTrack | null>(null);
   primaryTrackRef.current = primaryTrack;
   const secondaryTrackRef = useRef<ParsedSubtitleTrack | null>(null);
@@ -476,6 +531,7 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
 
   // Measure `.asb-video-stage` dimensions live so subtitle overlay stays locked to `playerRect`
   useEffect(() => {
+    if (!active) return;
     const el = stageRef.current;
     if (!el) return;
     const updateSize = () => {
@@ -494,7 +550,7 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
       ro.disconnect();
       window.removeEventListener('resize', updateSize);
     };
-  }, [drawerOpen, cinemaMode, sourceMode]);
+  }, [active, drawerOpen, cinemaMode, sourceMode]);
 
   // Filtered active subtitle cues (optionally hiding Sign/OP/ED styles in .ass)
   const visibleCues = useMemo<SubtitleCue[]>(() => {
@@ -704,9 +760,9 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     };
   }, [sourceMode]);
 
-  // Mirror active subtitle into guest video frame ONLY when text/visibility/furigana actually changes
+  // Mirror active subtitle into guest video frame ONLY when visible & changed
   useEffect(() => {
-    if (sourceMode !== 'web') return;
+    if (sourceMode !== 'web' || !active) return;
     const primaryText = activePrimaryCues.map((c) => c.text).join('\n');
     const primaryHtml = cfg.showFurigana
       ? activePrimaryCues.map((c) => furiganaMap[c.text] || c.text).join('<br>')
@@ -726,7 +782,9 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
         visible,
       })
       .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    active,
     sourceMode,
     activePrimaryCues,
     secondaryLookup.activeCues,
@@ -789,7 +847,7 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
         window.desktopApi.asbBindGuestWebContents(wcId).catch(() => {});
         const curUrl = wv.getURL() || webviewUrl;
         setUrlBarInput(curUrl);
-        setPageTitle(wv.getTitle() || 'AnikotoTV');
+        setPageTitle(sanitizeAnimeTitle(wv.getTitle(), curUrl));
         window.setTimeout(() => {
           window.desktopApi.asbSendVideoCommand({ action: 'probe' }).catch(() => {});
         }, 650);
@@ -811,7 +869,7 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
         const curUrl = ev.url || wv.getURL();
         if (curUrl) handleWebRouteChanged(curUrl, true);
         const t = wv.getTitle();
-        if (t) setPageTitle(t);
+        if (t) setPageTitle(sanitizeAnimeTitle(t, curUrl));
       } catch {
         // ignore
       }
@@ -830,7 +888,7 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
 
     const handleTitle = (e: Event) => {
       const title = (e as unknown as { title?: string }).title;
-      if (title) setPageTitle(title);
+      if (title) setPageTitle(sanitizeAnimeTitle(title, liveUrlRef.current));
     };
 
     wv.addEventListener('dom-ready', handleDomReady);
@@ -848,9 +906,105 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     };
   }, [sourceMode, webviewUrl, handleWebRouteChanged]);
 
-  // Cleanup on unmount (guaranteed exit fullscreen + cinema mode + timers!)
+  const onSessionSummaryChangeRef = useRef(onSessionSummaryChange);
+  onSessionSummaryChangeRef.current = onSessionSummaryChange;
+
+  // Persist active AnikotoTV / Web anime session (debounced + on hide + on window close)
+  const flushPersistedSession = useCallback(() => {
+    if (sourceMode !== 'web') return;
+    let url = liveUrlRef.current;
+    if (!isPersistableAnimeUrl(url)) {
+      try {
+        const wvUrl = webviewRef.current?.getURL?.();
+        if (wvUrl && isPersistableAnimeUrl(wvUrl)) url = wvUrl;
+      } catch {
+        // ignore if webview not yet dom-ready
+      }
+    }
+    if (!isPersistableAnimeUrl(url)) return;
+    const cleanTitle = sanitizeAnimeTitle(pageTitleRef.current, url);
+    savePersistedAnimeSession({
+      url,
+      title: cleanTitle,
+      offsetMs: offsetMsRef.current,
+      primaryTrack: primaryTrackRef.current,
+      secondaryTrack: secondaryTrackRef.current,
+    });
+    // Also mirror lightweight URL/title/offset synchronously to study-state.json (crash-proof!)
+    const diskKey = `${url}|${cleanTitle}|${offsetMsRef.current}`;
+    if (diskKey !== lastSyncedDiskMetaRef.current) {
+      lastSyncedDiskMetaRef.current = diskKey;
+      patchCfgRef.current({
+        lastSessionUrl: url,
+        lastSessionTitle: cleanTitle,
+        lastSessionOffsetMs: offsetMsRef.current,
+      });
+    }
+    onSessionSummaryChangeRef.current?.({
+      title: cleanTitle,
+      url,
+      hasEpisode:
+        isAnimeEpisodeUrl(url, cfg.homeUrl || 'https://anikototv.bz/') ||
+        Boolean(primaryTrackRef.current),
+    });
+  }, [sourceMode, cfg.homeUrl]);
+
+  const flushPersistedSessionRef = useRef(flushPersistedSession);
+  flushPersistedSessionRef.current = flushPersistedSession;
+
+  useEffect(() => {
+    if (sourceMode !== 'web') return;
+    const timer = window.setTimeout(() => flushPersistedSessionRef.current(), 450);
+    return () => window.clearTimeout(timer);
+  }, [sourceMode, urlBarInput, pageTitle, primaryTrack, secondaryTrack, offsetMs]);
+
+  useEffect(() => {
+    const onBeforeUnload = () => flushPersistedSessionRef.current();
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
+
+  // Show gentle notice once when restoring a previously watched anime episode after restart
+  useEffect(() => {
+    const s = restoredSessionRef.current;
+    if (s && isAnimeEpisodeUrl(s.url, cfg.homeUrl || 'https://anikototv.bz/')) {
+      showToast(
+        isVi
+          ? `▶ Đã khôi phục phiên xem trước: ${s.title}`
+          : `▶ Restored previous session: ${s.title}`
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Handle instant Keep-Alive visibility transitions (Leave to Library <-> Return to Anime Studio)
+  useEffect(() => {
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = active;
+    if (wasActive && !active) {
+      // Pause playback cleanly so audio never bleeds into Library / EPUB / SRS
+      sendVideoCmd('pause');
+      setHoverPopup(null);
+      setSettingsPopoverOpen(false);
+      if (cinemaMode) {
+        toggleCinemaMode(false);
+      }
+      flushPersistedSessionRef.current();
+    } else if (!wasActive && active) {
+      // Re-probe video geometry immediately after becoming visible again
+      const t1 = window.setTimeout(() => sendVideoCmd('probe'), 120);
+      const t2 = window.setTimeout(() => sendVideoCmd('probe'), 480);
+      return () => {
+        window.clearTimeout(t1);
+        window.clearTimeout(t2);
+      };
+    }
+  }, [active, cinemaMode, toggleCinemaMode, sendVideoCmd]);
+
+  // Cleanup ONLY on true unmount (guaranteed exit fullscreen + cinema mode + timers!)
   useEffect(() => {
     return () => {
+      flushPersistedSessionRef.current();
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       audioRingRef.current.stop();
       window.desktopApi.asbSetCinemaMode(false).catch(() => {});
@@ -903,6 +1057,7 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
   // Auto-start 35s Audio Ring Buffer quietly when a video first starts playing
   useEffect(() => {
     if (
+      active &&
       videoState.hasVideo &&
       !videoState.paused &&
       !audioBufferActive &&
@@ -912,7 +1067,7 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
       autoStartAttemptedRef.current = true;
       startAudioRingBuffer().catch(() => {});
     }
-  }, [videoState.hasVideo, videoState.paused, audioBufferActive, startAudioRingBuffer]);
+  }, [active, videoState.hasVideo, videoState.paused, audioBufferActive, startAudioRingBuffer]);
 
   // Reset state cleanly when switching Web <-> Local mode
   useEffect(() => {
@@ -939,7 +1094,7 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
 
   // Immersion Playback Automations: Loop Cue (R), Auto-Pause (End/Start), Condensed Mode
   useEffect(() => {
-    if (!videoState.hasVideo || videoState.paused || visibleCues.length === 0) return;
+    if (!active || !videoState.hasVideo || videoState.paused || visibleCues.length === 0) return;
 
     const nowMs = Date.now();
 
@@ -991,6 +1146,7 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
       }
     }
   }, [
+    active,
     videoState.hasVideo,
     videoState.paused,
     videoState.currentTime,
@@ -1509,8 +1665,9 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     }
   };
 
-  // Keyboard shortcuts (including guaranteed Escape exit from Cinema Mode & native fullscreen!)
+  // Keyboard shortcuts (ONLY active when Anime Studio is visible — never collides with Library/Reader!)
   useEffect(() => {
+    if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (hoverPopup) {
@@ -1588,6 +1745,7 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    active,
     kitsuOpen,
     mineModalSeed,
     cinemaMode,
@@ -1759,6 +1917,8 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
   };
 
   const handleSafeBack = () => {
+    sendVideoCmd('pause');
+    flushPersistedSession();
     toggleCinemaMode(false);
     window.desktopApi.exitNativeFullscreen().catch(() => {});
     onBack();

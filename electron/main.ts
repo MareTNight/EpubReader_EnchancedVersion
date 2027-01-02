@@ -29,6 +29,7 @@ import type { Rating } from './srs/fsrs';
 import {
   checkForGitHubUpdate,
   downloadUpdateBinary,
+  fetchGitHubChangelog,
   GITHUB_RELEASES_WEB_URL,
   GITHUB_REPO_NAME,
   GITHUB_REPO_OWNER,
@@ -737,11 +738,15 @@ function registerIpcHandlers(): void {
     };
   });
 
-  // In-App GitHub Releases Updater (1-Click Check, Download & Install)
+  // In-App GitHub Releases Updater & Update Logs (1-Click Check, Changelog, Download & Install)
   ipcMain.handle('updater:getVersion', () => app.getVersion());
 
   ipcMain.handle('updater:check', async () => {
     return checkForGitHubUpdate(app.getVersion(), net.fetch.bind(net) as unknown as typeof fetch);
+  });
+
+  ipcMain.handle('updater:getChangelog', async () => {
+    return fetchGitHubChangelog(app.getVersion(), net.fetch.bind(net) as unknown as typeof fetch);
   });
 
   ipcMain.handle('updater:openReleasePage', async (_e, url?: string) => {

@@ -114,9 +114,10 @@ const desktopApi = {
   exportBackupDialog: () => ipcRenderer.invoke('sync:exportBackupDialog'),
   importBackupJson: (rawJson: string) => ipcRenderer.invoke('sync:importBackupJson', rawJson),
 
-  // In-App GitHub Releases Updater
+  // In-App GitHub Releases Updater & Update Logs
   getAppVersion: () => ipcRenderer.invoke('updater:getVersion'),
   checkForUpdate: () => ipcRenderer.invoke('updater:check'),
+  getChangelog: () => ipcRenderer.invoke('updater:getChangelog'),
   openReleasePage: (url?: string) => ipcRenderer.invoke('updater:openReleasePage', url),
   downloadAndInstallUpdate: (req: { url: string; fileName: string; mode?: 'setup' | 'portable' }) =>
     ipcRenderer.invoke('updater:downloadAndInstall', req),

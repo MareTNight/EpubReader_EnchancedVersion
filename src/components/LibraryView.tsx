@@ -8,8 +8,10 @@ import {
   CheckCircle2,
   Clapperboard,
   Gamepad2,
+  History,
   Languages,
   MonitorPlay,
+  Play,
   Settings,
   Sparkles,
   Star,
@@ -25,6 +27,11 @@ interface LibraryViewProps {
   studyStatuses: Record<string, StudyStatus>;
   dictInfo: DictionaryInfo | null;
   dueCardsCount: number;
+  appVersion?: string;
+  hasUpdate?: boolean;
+  latestVersion?: string;
+  animeResumeActive?: boolean;
+  animeResumeTitle?: string;
   onOpenBook: (book: BookMeta) => void;
   onOpenDictionary: () => void;
   onOpenVideoStudio: () => void;
@@ -37,6 +44,7 @@ interface LibraryViewProps {
   onImportSample: () => Promise<void>;
   onDeleteBook: (bookId: string) => Promise<void>;
   onOpenSettings: () => void;
+  onOpenChangelog: () => void;
   onToggleLanguage: () => void;
 }
 
@@ -46,6 +54,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   studyStatuses,
   dictInfo,
   dueCardsCount,
+  appVersion,
+  hasUpdate,
+  latestVersion,
+  animeResumeActive,
+  animeResumeTitle,
   onOpenBook,
   onOpenDictionary,
   onOpenVideoStudio,
@@ -58,14 +71,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   onImportSample,
   onDeleteBook,
   onOpenSettings,
+  onOpenChangelog,
   onToggleLanguage,
 }) => {
   const t = useT(settings.language);
+  const isVi = settings.language === 'vi';
   const [dragging, setDragging] = useState(false);
   const [importing, setImporting] = useState(false);
 
   const knownCount = Object.values(studyStatuses).filter((s) => s === 'known').length;
   const learningCount = Object.values(studyStatuses).filter((s) => s === 'learning').length;
+  const displayVersion = appVersion ? `v${appVersion}` : 'v1.7.4';
+  const cleanAnimeTitle =
+    animeResumeTitle && animeResumeTitle !== 'AnikotoTV' ? animeResumeTitle : '';
 
   const handleDrop = async (e: React.DragEvent) => {
     e.preventDefault();
@@ -97,8 +115,28 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       <header className="library-header">
         <div className="library-brand">
           <div className="brand-mark">文</div>
-          <div>
-            <h1 className="brand-title">{t('appName')}</h1>
+          <div className="brand-copy">
+            <div className="brand-title-row">
+              <h1 className="brand-title">{t('appName')}</h1>
+              <button
+                type="button"
+                className={`version-changelog-pill ${hasUpdate ? 'has-update' : ''}`}
+                onClick={onOpenChangelog}
+                title={
+                  hasUpdate && latestVersion
+                    ? isVi
+                      ? `Có bản mới v${latestVersion}! Bấm xem nhật ký cập nhật`
+                      : `New v${latestVersion} available! View Update Logs`
+                    : isVi
+                      ? 'Xem nhật ký cập nhật & các tính năng mới'
+                      : "View Update Logs & What's New"
+                }
+              >
+                <History size={12} />
+                <span>{displayVersion}</span>
+                {hasUpdate && <span className="version-update-dot" aria-hidden="true" />}
+              </button>
+            </div>
             <p className="brand-subtitle">{t('appSubtitle')}</p>
           </div>
         </div>
@@ -106,67 +144,24 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         <div className="library-header-actions">
           <button
             type="button"
-            className="btn btn-secondary jisho-launch-btn"
-            onClick={onOpenDictionary}
-            title={
-              settings.language === 'vi'
-                ? 'Tra từ điển Jisho Pro Offline (Kanji #kanji, Bộ thủ, Hán Việt, Pitch Accent, Ví dụ) — Phím tắt Ctrl+K'
-                : 'Offline Jisho Pro Dictionary (#kanji, Radicals, Pitch Accent, Examples) — Shortcut Ctrl+K'
-            }
+            className="btn btn-ghost btn-sm"
+            onClick={onOpenChangelog}
+            title={isVi ? 'Xem lịch sử các phiên bản mới' : 'View version changelog'}
           >
-            <BookMarked size={16} />
-            <span>{settings.language === 'vi' ? 'Từ điển' : 'Dictionary'}</span>
+            <Sparkles size={15} />
+            <span>{isVi ? 'Có gì mới?' : "What's New"}</span>
           </button>
           <button
             type="button"
-            className="btn btn-secondary asb-launch-btn"
-            onClick={onOpenVideoStudio}
-            title={
-              settings.language === 'vi'
-                ? 'Xem Anime (AnikotoTV / Tệp máy) kèm phụ đề Kitsunekko, tra từ và tạo thẻ Anki'
-                : 'Watch Anime (AnikotoTV / Local Video) with Kitsunekko subtitles, instant lookup & Anki mining'
-            }
-          >
-            <Clapperboard size={16} />
-            <span>{settings.language === 'vi' ? 'Xem Anime' : 'Anime Studio'}</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary vn-launch-btn"
-            onClick={onOpenVnTexthooker}
-            title={
-              settings.language === 'vi'
-                ? 'Kết nối trực tiếp Visual Novel (Textractor / WebSocket 6677 / Clipboard)'
-                : 'Live Visual Novel Texthooker (Textractor / WebSocket 6677 / Clipboard)'
-            }
-          >
-            <MonitorPlay size={16} />
-            <span>{settings.language === 'vi' ? 'Visual Novel' : 'VN Texthooker'}</span>
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={onOpenJlptLibrary}>
-            <BookOpenCheck size={16} />
-            <span>{settings.language === 'vi' ? 'Ngữ pháp JLPT' : 'JLPT Grammar'}</span>
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={onOpenMiniGames}>
-            <Gamepad2 size={16} />
-            <span>{settings.language === 'vi' ? 'Trò chơi' : 'Mini-Games'}</span>
-          </button>
-          <button type="button" className="btn btn-secondary" onClick={onOpenSrs}>
-            <Brain size={16} />
-            <span>{settings.language === 'vi' ? 'Thẻ SRS' : 'SRS Deck'}</span>
-            {dueCardsCount > 0 && <span className="due-badge-pill">{dueCardsCount}</span>}
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost"
+            className="btn btn-ghost btn-sm"
             onClick={onToggleLanguage}
             title={t('languageLabel')}
           >
-            <Languages size={16} />
-            <span>{settings.language === 'vi' ? 'VI' : 'EN'}</span>
+            <Languages size={15} />
+            <span>{isVi ? 'VI' : 'EN'}</span>
           </button>
-          <button type="button" className="btn btn-ghost" onClick={onOpenSettings}>
-            <Settings size={16} />
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenSettings}>
+            <Settings size={15} />
             <span>{t('settings')}</span>
           </button>
           <button
@@ -213,6 +208,144 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <p>{t('dropHint')}</p>
           </div>
         )}
+
+        {/* Immersion Studio Quick-Launch Hub */}
+        <section className="studio-hub-grid" aria-label={isVi ? 'Công cụ Immersion' : 'Immersion Studios'}>
+          <button
+            type="button"
+            className={`studio-hub-card accent-rose asb-launch-btn ${animeResumeActive ? 'is-live' : ''}`}
+            onClick={onOpenVideoStudio}
+            title={
+              cleanAnimeTitle
+                ? isVi
+                  ? `Quay lại tập đang mở: ${cleanAnimeTitle}`
+                  : `Resume active session: ${cleanAnimeTitle}`
+                : isVi
+                  ? 'Xem Anime (AnikotoTV / Tệp máy) kèm phụ đề Kitsunekko, tra từ và tạo thẻ Anki'
+                  : 'Watch Anime (AnikotoTV / Local Video) with Kitsunekko subtitles, lookup & Anki mining'
+            }
+          >
+            <div className="studio-hub-icon">
+              <Clapperboard size={18} />
+            </div>
+            <div className="studio-hub-copy">
+              <div className="studio-hub-head">
+                <strong>{isVi ? 'Xem Anime' : 'Anime Studio'}</strong>
+                {animeResumeActive && (
+                  <span className="studio-live-chip">
+                    <Play size={9} />
+                    <span>{isVi ? 'Đang mở' : 'Resume'}</span>
+                  </span>
+                )}
+              </div>
+              <span className="studio-hub-desc">
+                {cleanAnimeTitle || (isVi ? 'AnikotoTV • Phụ đề • Anki' : 'AnikotoTV • Subs • Anki')}
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="studio-hub-card accent-teal jisho-launch-btn"
+            onClick={onOpenDictionary}
+            title={
+              isVi
+                ? 'Tra từ điển Jisho Pro Offline (Kanji #kanji, Bộ thủ, Hán Việt, Pitch Accent) — Ctrl+K'
+                : 'Offline Jisho Pro Dictionary (#kanji, Radicals, Pitch Accent) — Ctrl+K'
+            }
+          >
+            <div className="studio-hub-icon">
+              <BookMarked size={18} />
+            </div>
+            <div className="studio-hub-copy">
+              <div className="studio-hub-head">
+                <strong>{isVi ? 'Từ điển Jisho' : 'Dictionary'}</strong>
+                <span className="studio-kbd-chip">Ctrl+K</span>
+              </div>
+              <span className="studio-hub-desc">
+                {isVi ? '219k từ • KanjiVG • Bộ thủ' : '219k words • KanjiVG • Radicals'}
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="studio-hub-card accent-violet vn-launch-btn"
+            onClick={onOpenVnTexthooker}
+            title={
+              isVi
+                ? 'Kết nối trực tiếp Visual Novel (Textractor / WebSocket 6677 / Clipboard)'
+                : 'Live Visual Novel Texthooker (Textractor / WebSocket 6677 / Clipboard)'
+            }
+          >
+            <div className="studio-hub-icon">
+              <MonitorPlay size={18} />
+            </div>
+            <div className="studio-hub-copy">
+              <div className="studio-hub-head">
+                <strong>{isVi ? 'Visual Novel' : 'VN Texthooker'}</strong>
+              </div>
+              <span className="studio-hub-desc">
+                {isVi ? 'Textractor • WebSocket • Anki' : 'Textractor • WebSocket • Anki'}
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="studio-hub-card accent-amber"
+            onClick={onOpenJlptLibrary}
+          >
+            <div className="studio-hub-icon">
+              <BookOpenCheck size={18} />
+            </div>
+            <div className="studio-hub-copy">
+              <div className="studio-hub-head">
+                <strong>{isVi ? 'Ngữ pháp JLPT' : 'JLPT Grammar'}</strong>
+              </div>
+              <span className="studio-hub-desc">
+                {isVi ? 'Công thức Bunpro • N5–N1' : 'Bunpro Formulas • N5–N1'}
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="studio-hub-card accent-emerald"
+            onClick={onOpenSrs}
+          >
+            <div className="studio-hub-icon">
+              <Brain size={18} />
+            </div>
+            <div className="studio-hub-copy">
+              <div className="studio-hub-head">
+                <strong>{isVi ? 'Thẻ SRS' : 'SRS Deck'}</strong>
+                {dueCardsCount > 0 && <span className="due-badge-pill">{dueCardsCount}</span>}
+              </div>
+              <span className="studio-hub-desc">
+                {isVi ? 'FSRS-6 • Đồng bộ Anki' : 'FSRS-6 • Anki Sync'}
+              </span>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            className="studio-hub-card accent-sky"
+            onClick={onOpenMiniGames}
+          >
+            <div className="studio-hub-icon">
+              <Gamepad2 size={18} />
+            </div>
+            <div className="studio-hub-copy">
+              <div className="studio-hub-head">
+                <strong>{isVi ? 'Trò chơi' : 'Mini-Games'}</strong>
+              </div>
+              <span className="studio-hub-desc">
+                {isVi ? 'Cloze • Chia thể • Pitch' : 'Cloze • Conjugation • Pitch'}
+              </span>
+            </div>
+          </button>
+        </section>
 
         {books.length === 0 ? (
           <div className="library-empty">

@@ -42,7 +42,7 @@ jobs:
       - name: Package Windows 1-Click Setup & Portable (.exe)
         run: npm run dist:win
 
-      - name: Resolve Release Tag
+      - name: Resolve Release Tag & Extract Changelog
         id: meta
         shell: pwsh
         run: |
@@ -52,17 +52,33 @@ jobs:
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8NoBOM -Append
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8NoBOM -Append
 
+          $notes = ""
+          if (Test-Path "CHANGELOG.md") {
+            $raw = Get-Content "CHANGELOG.md" -Raw
+            $pattern = "(?ms)^##\s+\[$([regex]::Escape($ver))\][^\r\n]*\r?\n(.*?)(?=^##\s+\[|\z)"
+            $m = [regex]::Match($raw, $pattern)
+            if ($m.Success) {
+              $notes = $m.Groups[1].Value.Trim()
+            }
+          }
+
+          $installGuide = @"
+          ### ⚡ Cài đặt nhanh 1-Click cho Windows (Recommended)
+          - Tải file **``Ttsu-Grammar-Reader-Setup-$ver.exe``** bên dưới và bấm chạy — tự động cài đặt trong vài giây, tạo icon ngoài Desktop & Start Menu và mở app ngay (đã đóng gói sẵn 100% từ điển offline, không cần cài Node.js hay tải thêm gì!).
+          - Nếu muốn chạy không cần cài đặt, dùng file **``Ttsu-Grammar-Reader-Portable-$ver.exe``**.
+          - *(Lưu ý: Do là app mã nguồn mở miễn phí chưa mua chứng chỉ trả phí, nếu Windows SmartScreen hiện cảnh báo lần đầu, chỉ cần bấm **More info → Run anyway**.)*
+          "@
+
+          $body = if ($notes) { "$notes`n`n---`n`n$installGuide" } else { $installGuide }
+          [System.IO.File]::WriteAllText("release-notes.md", $body, (New-Object System.Text.UTF8Encoding($false)))
+
       - name: Publish GitHub Release with Setup & Portable .exe
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "Ttsu Grammar Reader ${{ steps.meta.outputs.tag }} (Windows Desktop)"
-          generate_release_notes: true
-          body: |
-            ### ⚡ Cài đặt nhanh 1-Click cho Windows (Recommended)
-            - Tải file **`Ttsu-Grammar-Reader-Setup-${{ steps.meta.outputs.version }}.exe`** bên dưới và bấm chạy — tự động cài đặt trong vài giây, tạo icon ngoài Desktop & Start Menu và mở app ngay (đã đóng gói sẵn 100% từ điển offline, không cần cài Node.js hay tải thêm gì!).
-            - Nếu muốn chạy không cần cài đặt, dùng file **`Ttsu-Grammar-Reader-Portable-${{ steps.meta.outputs.version }}.exe`**.
-            - *(Lưu ý: Do là app mã nguồn mở miễn phí chưa mua chứng chỉ trả phí, nếu Windows SmartScreen hiện cảnh báo lần đầu, chỉ cần bấm **More info → Run anyway**.)*
+          generate_release_notes: false
+          body_path: release-notes.md
           files: |
             release/Ttsu-Grammar-Reader-Setup-*.exe
             release/Ttsu-Grammar-Reader-Portable-*.exe

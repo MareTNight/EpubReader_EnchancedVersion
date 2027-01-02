@@ -5,6 +5,7 @@ import {
   Download,
   ExternalLink,
   FolderUp,
+  History,
   Image as ImageIcon,
   Languages,
   Link2,
@@ -48,6 +49,7 @@ interface SettingsModalProps {
   updateProgress?: UpdateDownloadProgress | null;
   onCheckForUpdate?: () => Promise<void> | void;
   onInstallUpdate?: () => Promise<void> | void;
+  onOpenChangelog?: () => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onImportDictionary: () => Promise<void>;
   onResetDictionary: () => Promise<void>;
@@ -85,6 +87,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   updateProgress,
   onCheckForUpdate,
   onInstallUpdate,
+  onOpenChangelog,
   onUpdateSettings,
   onImportDictionary,
   onResetDictionary,
@@ -1290,7 +1293,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     {isVi ? '🚀 Cập nhật ứng dụng (GitHub Releases)' : '🚀 App Updates (GitHub Releases)'}
                   </strong>
                   <span className="pill-badge">
-                    v{appVersion || updateInfo?.currentVersion || '1.4.2'}
+                    v{appVersion || updateInfo?.currentVersion || '1.7.4'}
                   </span>
                 </div>
                 <p className="muted-note" style={{ margin: '6px 0 10px' }}>
@@ -1369,6 +1372,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               ? `Cập nhật 1-Click lên v${updateInfo.latestVersion}`
                               : `1-Click Update to v${updateInfo.latestVersion}`}
                       </span>
+                    </button>
+                  )}
+
+                  {onOpenChangelog && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        onClose();
+                        onOpenChangelog();
+                      }}
+                    >
+                      <History size={14} />
+                      <span>{isVi ? 'Nhật ký cập nhật' : 'Update Logs'}</span>
                     </button>
                   )}
 
