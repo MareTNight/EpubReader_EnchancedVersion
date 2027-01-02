@@ -135,6 +135,7 @@ const DEFAULT_VIDEO_CFG: VideoStudioSettings = {
   audioPadAfterMs: 250,
   defaultSentenceAudioSource: 'clip',
   ffmpegPath: '',
+  jimakuApiKey: '',
 };
 
 const EMPTY_VIDEO_STATE: WebVideoHeartbeat = {
@@ -2890,11 +2891,13 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
         />
       )}
 
-      {/* ==================== KITSUNEKKO SUBTITLE EXPLORER MODAL ==================== */}
+      {/* ==================== KITSUNEKKO / JIMAKU SUBTITLE EXPLORER MODAL ==================== */}
       {kitsuOpen && (
         <KitsunekkoSubModal
           language={settings.language}
           initialTargetSlot={kitsuSlot}
+          jimakuApiKey={cfg.jimakuApiKey || ''}
+          onSaveJimakuApiKey={(key) => patchCfg({ jimakuApiKey: key })}
           onLoadedTrack={applySubtitleTrack}
           onClose={() => setKitsuOpen(false)}
         />

@@ -1033,6 +1033,16 @@ function registerIpcHandlers(): void {
     kitsunekkoClient.downloadFile(fileUrl, fileName, net.fetch.bind(net) as unknown as typeof fetch)
   );
 
+  ipcMain.handle('asb:jimakuSearch', (_e, query: string, apiKey?: string) => {
+    const key = (apiKey ?? studyStore.getSettings().videoStudioSettings?.jimakuApiKey ?? '').trim();
+    return kitsunekkoClient.jimakuSearch(query, key, net.fetch.bind(net) as unknown as typeof fetch);
+  });
+
+  ipcMain.handle('asb:jimakuListFiles', (_e, entryId: number, apiKey?: string) => {
+    const key = (apiKey ?? studyStore.getSettings().videoStudioSettings?.jimakuApiKey ?? '').trim();
+    return kitsunekkoClient.jimakuListFiles(entryId, key, net.fetch.bind(net) as unknown as typeof fetch);
+  });
+
   ipcMain.handle('asb:bindGuestWebContents', (_e, wcId: number) =>
     mediaManager.bindGuestWebContents(wcId)
   );

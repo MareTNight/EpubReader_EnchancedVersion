@@ -61,6 +61,7 @@ export interface VideoStudioSettings {
   audioPadAfterMs: number;
   defaultSentenceAudioSource: 'clip' | 'tts';
   ffmpegPath: string;
+  jimakuApiKey?: string;
 }
 
 export const DEFAULT_VIDEO_STUDIO_SETTINGS: VideoStudioSettings = {
@@ -82,6 +83,7 @@ export const DEFAULT_VIDEO_STUDIO_SETTINGS: VideoStudioSettings = {
   audioPadAfterMs: 250,
   defaultSentenceAudioSource: 'clip',
   ffmpegPath: '',
+  jimakuApiKey: '',
 };
 
 export type StudyStatus = 'none' | 'learning' | 'saved' | 'known';

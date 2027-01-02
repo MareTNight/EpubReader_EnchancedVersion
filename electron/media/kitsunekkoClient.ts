@@ -18,8 +18,62 @@ import {
 export const KITSUNEKKO_ORIGIN = 'https://kitsunekko.net';
 export const KITSUNEKKO_JP_INDEX_URL =
   'https://kitsunekko.net/dirlist.php?dir=subtitles%2Fjapanese%2F';
+export const JIMAKU_ORIGIN = 'https://jimaku.cc';
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const FOLDER_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const RETRYABLE_HTTP_STATUSES = new Set([408, 429, 500, 502, 503, 504, 520, 521, 522, 524]);
+
+const BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
+const JIMAKU_UA =
+  'TtsuGrammarReader/1.7.3 (Windows Desktop; +https://github.com/MareTNight/EpubReader_EnchancedVersion)';
+
+export interface JimakuAnimeEntry {
+  id: number;
+  name: string;
+  englishName?: string | null;
+  japaneseName?: string | null;
+  lastModified: string;
+  anilistId?: number | null;
+}
+
+export interface KitsunekkoClientOptions {
+  retryDelaysMs?: number[];
+  minRequestGapMs?: number;
+  timeoutMs?: number;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+}
+
+function formatByteSize(bytes?: number | null): string | undefined {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return undefined;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function parseRetryDelayMs(res: Response, fallbackMs: number): number {
+  const resetAfter = res.headers?.get?.('x-ratelimit-reset-after');
+  if (resetAfter) {
+    const sec = Number.parseFloat(resetAfter);
+    if (Number.isFinite(sec) && sec > 0) {
+      return Math.min(6000, Math.ceil(sec * 1000) + 120);
+    }
+  }
+  const retryAfter = res.headers?.get?.('retry-after');
+  if (retryAfter) {
+    const sec = Number.parseFloat(retryAfter);
+    if (Number.isFinite(sec) && sec > 0) {
+      return Math.min(6000, Math.ceil(sec * 1000));
+    }
+  }
+  // Small jitter (±12%) to avoid synchronized bursts on Apache 2.2
+  const jitter = Math.round(fallbackMs * (0.88 + Math.random() * 0.24));
+  return jitter;
+}
 
 export interface KitsunekkoAnimeEntry {
   name: string;
@@ -250,10 +304,110 @@ export function parseKitsunekkoFolderHtml(
 export class KitsunekkoClient {
   private cacheFile: string;
   private memIndex: { fetchedAt: number; entries: KitsunekkoAnimeEntry[] } | null = null;
+  private folderCache = new Map<string, { fetchedAt: number; files: KitsunekkoFileEntry[] }>();
+  private jimakuFilesCache = new Map<number, { fetchedAt: number; files: KitsunekkoFileEntry[] }>();
   private zipCache = new Map<string, { fileName: string; buffer: Buffer; ts: number }>();
+  private kitsuGate: Promise<void> = Promise.resolve();
+  private lastKitsuReqAt = 0;
+  private retryDelaysMs: number[];
+  private minRequestGapMs: number;
+  private timeoutMs: number;
 
-  constructor(userDataDir: string) {
+  constructor(userDataDir: string, opts?: KitsunekkoClientOptions) {
     this.cacheFile = path.join(userDataDir, 'kitsunekko-index-cache.json');
+    this.retryDelaysMs = opts?.retryDelaysMs ?? [850, 1900, 3800];
+    this.minRequestGapMs = opts?.minRequestGapMs ?? 240;
+    this.timeoutMs = opts?.timeoutMs ?? 15000;
+  }
+
+  private async enqueueKitsunekko<T>(task: () => Promise<T>): Promise<T> {
+    let release!: () => void;
+    const prev = this.kitsuGate;
+    this.kitsuGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+    try {
+      const wait = this.minRequestGapMs - (Date.now() - this.lastKitsuReqAt);
+      if (wait > 0) await sleep(wait);
+      this.lastKitsuReqAt = Date.now();
+      return await task();
+    } finally {
+      this.lastKitsuReqAt = Date.now();
+      release();
+    }
+  }
+
+  private async fetchWithRetry(
+    url: string,
+    headers: Record<string, string>,
+    fetchFn: typeof fetch,
+    paceKitsunekko: boolean
+  ): Promise<Response> {
+    const maxAttempts = this.retryDelaysMs.length + 1;
+    let lastStatus = 0;
+    let lastErr: unknown = null;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const execFetch = async (): Promise<Response> => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+        try {
+          return await fetchFn(url, {
+            headers,
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
+      try {
+        const res = paceKitsunekko
+          ? await this.enqueueKitsunekko(execFetch)
+          : await execFetch();
+
+        if (res.ok) return res;
+        lastStatus = res.status;
+
+        if (!RETRYABLE_HTTP_STATUSES.has(res.status) || attempt === maxAttempts - 1) {
+          return res;
+        }
+        const delayMs = parseRetryDelayMs(res, this.retryDelaysMs[attempt]);
+        await sleep(delayMs);
+      } catch (err) {
+        lastErr = err;
+        if (attempt === maxAttempts - 1) {
+          throw err;
+        }
+        await sleep(this.retryDelaysMs[attempt]);
+      }
+    }
+
+    if (lastErr) throw lastErr;
+    throw new Error(`HTTP ${lastStatus}`);
+  }
+
+  private loadDiskIndexCache(): { fetchedAt: number; entries: KitsunekkoAnimeEntry[] } | null {
+    if (!fs.existsSync(this.cacheFile)) return null;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.cacheFile, 'utf8')) as {
+        fetchedAt: number;
+        entries: KitsunekkoAnimeEntry[];
+      };
+      if (parsed && Array.isArray(parsed.entries) && parsed.entries.length > 0) {
+        return parsed;
+      }
+    } catch {
+      // ignore corrupt cache
+    }
+    return null;
+  }
+
+  private pruneFolderCache(): void {
+    if (this.folderCache.size <= 120) return;
+    const oldestKey = this.folderCache.keys().next().value;
+    if (oldestKey) this.folderCache.delete(oldestKey);
   }
 
   private pruneZipCache(): void {
@@ -265,6 +419,16 @@ export class KitsunekkoClient {
     }
   }
 
+  private kitsuHeaders(): Record<string, string> {
+    return {
+      'User-Agent': BROWSER_UA,
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'ja,en-US;q=0.9,en;q=0.8',
+      Referer: KITSUNEKKO_JP_INDEX_URL,
+      'Cache-Control': 'no-cache',
+    };
+  }
+
   async getIndex(
     fetchFn: typeof fetch,
     forceRefresh = false
@@ -274,67 +438,230 @@ export class KitsunekkoClient {
       return { entries: this.memIndex.entries, fromCache: true, fetchedAt: this.memIndex.fetchedAt };
     }
 
-    if (!forceRefresh && fs.existsSync(this.cacheFile)) {
-      try {
-        const parsed = JSON.parse(fs.readFileSync(this.cacheFile, 'utf8')) as {
-          fetchedAt: number;
-          entries: KitsunekkoAnimeEntry[];
-        };
-        if (
-          parsed &&
-          Array.isArray(parsed.entries) &&
-          parsed.entries.length > 0 &&
-          now - (parsed.fetchedAt || 0) < CACHE_TTL_MS
-        ) {
-          this.memIndex = parsed;
-          return { entries: parsed.entries, fromCache: true, fetchedAt: parsed.fetchedAt };
-        }
-      } catch {
-        // ignore corrupt cache
-      }
+    const diskCached = this.loadDiskIndexCache();
+    if (!forceRefresh && diskCached && now - (diskCached.fetchedAt || 0) < CACHE_TTL_MS) {
+      this.memIndex = diskCached;
+      return { entries: diskCached.entries, fromCache: true, fetchedAt: diskCached.fetchedAt };
     }
 
-    const res = await fetchFn(KITSUNEKKO_JP_INDEX_URL, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
-      },
-    });
-    if (!res.ok) {
-      throw new Error(`Kitsunekko trả về HTTP ${res.status}`);
-    }
-    const html = await res.text();
-    const entries = parseKitsunekkoIndexHtml(html);
-    if (entries.length === 0) {
-      throw new Error('Không phân tích được danh sách anime từ Kitsunekko.');
-    }
-
-    this.memIndex = { fetchedAt: now, entries };
+    const staleFallback = this.memIndex || diskCached;
     try {
-      fs.writeFileSync(this.cacheFile, JSON.stringify(this.memIndex), 'utf8');
-    } catch {
-      // non-fatal
+      const res = await this.fetchWithRetry(
+        KITSUNEKKO_JP_INDEX_URL,
+        this.kitsuHeaders(),
+        fetchFn,
+        true
+      );
+      if (!res.ok) {
+        if (staleFallback) {
+          this.memIndex = staleFallback;
+          return {
+            entries: staleFallback.entries,
+            fromCache: true,
+            fetchedAt: staleFallback.fetchedAt,
+          };
+        }
+        if (res.status === 503) {
+          throw new Error(
+            'Máy chủ Kitsunekko.net đang quá tải tạm thời (HTTP 503) sau nhiều lần thử tự động. Hãy bấm "Thử lại" sau vài giây hoặc chuyển sang nguồn Jimaku.cc.'
+          );
+        }
+        throw new Error(`Kitsunekko trả về HTTP ${res.status}`);
+      }
+      const html = await res.text();
+      const entries = parseKitsunekkoIndexHtml(html);
+      if (entries.length === 0) {
+        if (staleFallback) {
+          return {
+            entries: staleFallback.entries,
+            fromCache: true,
+            fetchedAt: staleFallback.fetchedAt,
+          };
+        }
+        throw new Error('Không phân tích được danh sách anime từ Kitsunekko.');
+      }
+
+      this.memIndex = { fetchedAt: now, entries };
+      try {
+        fs.writeFileSync(this.cacheFile, JSON.stringify(this.memIndex), 'utf8');
+      } catch {
+        // non-fatal
+      }
+      return { entries, fromCache: false, fetchedAt: now };
+    } catch (err) {
+      if (staleFallback) {
+        this.memIndex = staleFallback;
+        return {
+          entries: staleFallback.entries,
+          fromCache: true,
+          fetchedAt: staleFallback.fetchedAt,
+        };
+      }
+      throw err;
     }
-    return { entries, fromCache: false, fetchedAt: now };
   }
 
   async listFolder(dirParam: string, fetchFn: typeof fetch): Promise<KitsunekkoFileEntry[]> {
     const cleanDir = (dirParam || '').replace(/^\/+/, '');
     if (!cleanDir.startsWith('subtitles/')) {
-      throw new Error('Invalid Kitsunekko directory path');
+      throw new Error('Đường dẫn thư mục Kitsunekko không hợp lệ.');
     }
+
+    const now = Date.now();
+    const cached = this.folderCache.get(cleanDir);
+    if (cached && now - cached.fetchedAt < FOLDER_CACHE_TTL_MS) {
+      return cached.files;
+    }
+
     const url = `${KITSUNEKKO_ORIGIN}/dirlist.php?dir=${encodeURIComponent(cleanDir)}`;
-    const res = await fetchFn(url, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
-      },
-    });
-    if (!res.ok) {
-      throw new Error(`Kitsunekko folder HTTP ${res.status}`);
+    try {
+      const res = await this.fetchWithRetry(url, this.kitsuHeaders(), fetchFn, true);
+      if (!res.ok) {
+        if (cached) return cached.files;
+        if (res.status === 503) {
+          throw new Error(
+            'Máy chủ Kitsunekko.net đang quá tải tạm thời (HTTP 503) sau 4 lần thử tự động. Hãy bấm "Thử lại" hoặc tìm trực tiếp trên Jimaku.cc.'
+          );
+        }
+        throw new Error(`Không mở được thư mục Kitsunekko (HTTP ${res.status}).`);
+      }
+      const html = await res.text();
+      const files = parseKitsunekkoFolderHtml(html, cleanDir);
+      this.folderCache.set(cleanDir, { fetchedAt: now, files });
+      this.pruneFolderCache();
+      return files;
+    } catch (err) {
+      if (cached) return cached.files;
+      throw err;
     }
-    const html = await res.text();
-    return parseKitsunekkoFolderHtml(html, cleanDir);
+  }
+
+  async jimakuSearch(
+    query: string,
+    apiKey: string,
+    fetchFn: typeof fetch
+  ): Promise<JimakuAnimeEntry[]> {
+    const key = (apiKey || '').trim();
+    if (!key) {
+      throw new Error('Chưa nhập Jimaku API Key (lấy miễn phí tại jimaku.cc/account).');
+    }
+    const q = (query || '').trim();
+    const params = new URLSearchParams({ anime: 'true' });
+    if (q) params.set('query', q);
+    const url = `${JIMAKU_ORIGIN}/api/entries/search?${params.toString()}`;
+    const res = await this.fetchWithRetry(
+      url,
+      {
+        Authorization: key,
+        'User-Agent': JIMAKU_UA,
+        Accept: 'application/json',
+      },
+      fetchFn,
+      false
+    );
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('Jimaku API Key không hợp lệ — vui lòng kiểm tra lại tại jimaku.cc/account.');
+    }
+    if (res.status === 429) {
+      throw new Error('Jimaku.cc đang giới hạn tần suất (HTTP 429). Vui lòng đợi vài giây rồi thử lại.');
+    }
+    if (!res.ok) {
+      throw new Error(`Jimaku API trả về HTTP ${res.status}`);
+    }
+    const raw = (await res.json()) as Array<{
+      id: number;
+      name: string;
+      english_name?: string | null;
+      japanese_name?: string | null;
+      last_modified?: string;
+      anilist_id?: number | null;
+    }>;
+    if (!Array.isArray(raw)) return [];
+    return raw.map((item) => ({
+      id: item.id,
+      name: item.name,
+      englishName: item.english_name ?? null,
+      japaneseName: item.japanese_name ?? null,
+      lastModified: item.last_modified || '',
+      anilistId: item.anilist_id ?? null,
+    }));
+  }
+
+  async jimakuListFiles(
+    entryId: number,
+    apiKey: string,
+    fetchFn: typeof fetch
+  ): Promise<KitsunekkoFileEntry[]> {
+    const key = (apiKey || '').trim();
+    if (!key) {
+      throw new Error('Chưa nhập Jimaku API Key (lấy miễn phí tại jimaku.cc/account).');
+    }
+    if (!Number.isInteger(entryId) || entryId <= 0) {
+      throw new Error('Mã anime Jimaku không hợp lệ.');
+    }
+    const now = Date.now();
+    const cached = this.jimakuFilesCache.get(entryId);
+    if (cached && now - cached.fetchedAt < 15 * 60 * 1000) {
+      return cached.files;
+    }
+
+    const url = `${JIMAKU_ORIGIN}/api/entries/${entryId}/files`;
+    const res = await this.fetchWithRetry(
+      url,
+      {
+        Authorization: key,
+        'User-Agent': JIMAKU_UA,
+        Accept: 'application/json',
+      },
+      fetchFn,
+      false
+    );
+    if (res.status === 401 || res.status === 403) {
+      throw new Error('Jimaku API Key không hợp lệ — vui lòng kiểm tra lại tại jimaku.cc/account.');
+    }
+    if (res.status === 429) {
+      throw new Error('Jimaku.cc đang giới hạn tần suất (HTTP 429). Vui lòng đợi vài giây rồi thử lại.');
+    }
+    if (!res.ok) {
+      throw new Error(`Không tải được danh sách file từ Jimaku (HTTP ${res.status}).`);
+    }
+    const raw = (await res.json()) as Array<{
+      name: string;
+      url: string;
+      size?: number;
+      last_modified?: string;
+    }>;
+    if (!Array.isArray(raw)) return [];
+
+    const rank = (e: KitsunekkoFileEntry) => {
+      if (e.ext === 'ass' || e.ext === 'srt' || e.ext === 'vtt' || e.ext === 'ssa') return 1;
+      if (e.ext === 'zip') return 2;
+      return 3;
+    };
+    const files: KitsunekkoFileEntry[] = raw
+      .map((item) => {
+        const fullUrl = item.url.startsWith('http')
+          ? item.url
+          : `${JIMAKU_ORIGIN}${item.url.startsWith('/') ? '' : '/'}${item.url}`;
+        const dateText = item.last_modified ? item.last_modified.slice(0, 10) : undefined;
+        return {
+          name: item.name,
+          href: fullUrl,
+          url: fullUrl,
+          ext: normalizeExt(item.name),
+          sizeText: formatByteSize(item.size),
+          dateText,
+          isDir: false,
+        };
+      })
+      .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name, 'en', { numeric: true }));
+
+    this.jimakuFilesCache.set(entryId, { fetchedAt: now, files });
+    if (this.jimakuFilesCache.size > 80) {
+      const oldest = this.jimakuFilesCache.keys().next().value;
+      if (oldest !== undefined) this.jimakuFilesCache.delete(oldest);
+    }
+    return files;
   }
 
   async downloadFile(
@@ -343,8 +670,11 @@ export class KitsunekkoClient {
     fetchFn: typeof fetch
   ): Promise<KitsunekkoDownloadResult> {
     const parsed = new URL(fileUrl);
-    if (parsed.hostname !== 'kitsunekko.net' && !parsed.hostname.endsWith('.kitsunekko.net')) {
-      throw new Error('Chỉ cho phép tải phụ đề từ tên miền kitsunekko.net');
+    const host = parsed.hostname.toLowerCase();
+    const isKitsunekko = host === 'kitsunekko.net' || host.endsWith('.kitsunekko.net');
+    const isJimaku = host === 'jimaku.cc' || host.endsWith('.jimaku.cc');
+    if (!isKitsunekko && !isJimaku) {
+      throw new Error('Chỉ cho phép tải phụ đề từ tên miền kitsunekko.net hoặc jimaku.cc.');
     }
 
     const ext = normalizeExt(fileName);
@@ -357,14 +687,17 @@ export class KitsunekkoClient {
       };
     }
 
-    const res = await fetchFn(fileUrl, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
-      },
-    });
+    const headers = isKitsunekko
+      ? this.kitsuHeaders()
+      : { 'User-Agent': JIMAKU_UA, Accept: '*/*' };
+    const res = await this.fetchWithRetry(fileUrl, headers, fetchFn, isKitsunekko);
     if (!res.ok) {
-      throw new Error(`Tải phụ đề thất bại (HTTP ${res.status})`);
+      if (res.status === 503) {
+        throw new Error(
+          'Máy chủ phụ đề đang quá tải tạm thời (HTTP 503). Hãy bấm tải lại sau vài giây.'
+        );
+      }
+      throw new Error(`Tải phụ đề thất bại (HTTP ${res.status}).`);
     }
     const arrBuf = await res.arrayBuffer();
     const buf = Buffer.from(arrBuf);

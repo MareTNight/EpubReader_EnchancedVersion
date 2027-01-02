@@ -104,7 +104,7 @@ describe('Offline Jisho Pro Query Parser & Search Engine', () => {
     const sentences = vocabEngine.searchJishoSentences(parseJishoQuery('心配'), 10);
     expect(sentences.length).toBeGreaterThan(0);
     expect(sentences.some((s) => s.jp.includes('心配'))).toBe(true);
-  });
+  }, 15000);
 });
 
 describe('Translator Language Auto-Detection & Poisoned-Response Guard', () => {

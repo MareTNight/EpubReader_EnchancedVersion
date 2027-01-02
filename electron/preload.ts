@@ -196,6 +196,10 @@ const desktopApi = {
     ipcRenderer.invoke('asb:kitsunekkoListFolder', dirParam),
   asbKitsunekkoDownload: (fileUrl: string, fileName: string) =>
     ipcRenderer.invoke('asb:kitsunekkoDownload', fileUrl, fileName),
+  asbJimakuSearch: (query: string, apiKey?: string) =>
+    ipcRenderer.invoke('asb:jimakuSearch', query, apiKey),
+  asbJimakuListFiles: (entryId: number, apiKey?: string) =>
+    ipcRenderer.invoke('asb:jimakuListFiles', entryId, apiKey),
   asbBindGuestWebContents: (wcId: number) => ipcRenderer.invoke('asb:bindGuestWebContents', wcId),
   asbUnbindGuestWebContents: () => ipcRenderer.invoke('asb:unbindGuestWebContents'),
   asbSendVideoCommand: (cmd: {

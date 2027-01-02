@@ -13,7 +13,11 @@ import {
   parseSubtitleBuffer,
   parseSubtitleContent,
 } from '../electron/media/subtitleParser';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
+  KitsunekkoClient,
   parseKitsunekkoFolderHtml,
   parseKitsunekkoIndexHtml,
 } from '../electron/media/kitsunekkoClient';
@@ -389,5 +393,139 @@ describe('Episode Route Identity & Video-Locked Subtitle Overlay Geometry', () =
     expect(cinemaBox.visible).toBe(true);
     expect(cinemaBox.widthPx).toBeGreaterThan(1200);
     expect(cinemaBox.bottomPx).toBeGreaterThanOrEqual(58);
+  });
+});
+
+describe('Kitsunekko HTTP 503 Auto-Retry, Caching & Jimaku.cc Official API', () => {
+  it('automatically retries transient HTTP 503 responses and caches the loaded folder', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kitsu-503-'));
+    try {
+      const client = new KitsunekkoClient(tmpDir, {
+        retryDelaysMs: [10, 15, 20],
+        minRequestGapMs: 0,
+      });
+
+      let calls = 0;
+      const fakeFetch = (async () => {
+        calls++;
+        if (calls <= 2) {
+          return new Response('Service Temporarily Unavailable', { status: 503 });
+        }
+        return new Response(
+          `<table><tr><td><a href="subtitles/japanese/07-Ghost/ep01.ass">ep01.ass</a></td><td>24 KB</td><td>2024-06-02</td></tr></table>`,
+          { status: 200 }
+        );
+      }) as unknown as typeof fetch;
+
+      const files = await client.listFolder('subtitles/japanese/07-Ghost/', fakeFetch);
+      expect(calls).toBe(3); // 2x 503 retried automatically -> succeeded on attempt #3
+      expect(files).toHaveLength(1);
+      expect(files[0].name).toBe('ep01.ass');
+
+      // Second call hits 30-min folder cache -> 0 extra network requests!
+      const cachedFiles = await client.listFolder('subtitles/japanese/07-Ghost/', fakeFetch);
+      expect(calls).toBe(3);
+      expect(cachedFiles).toHaveLength(1);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('falls back to stale cached index when forceRefresh encounters persistent HTTP 503', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kitsu-stale-'));
+    try {
+      const client = new KitsunekkoClient(tmpDir, {
+        retryDelaysMs: [5, 5],
+        minRequestGapMs: 0,
+      });
+
+      const okFetch = (async () =>
+        new Response(
+          `<a href="/dirlist.php?dir=subtitles%2Fjapanese%2F07-Ghost%2F">07-Ghost</a>`,
+          { status: 200 }
+        )) as unknown as typeof fetch;
+      const first = await client.getIndex(okFetch, true);
+      expect(first.entries).toHaveLength(1);
+      expect(first.fromCache).toBe(false);
+
+      const fail503Fetch = (async () =>
+        new Response('503 Service Unavailable', { status: 503 })) as unknown as typeof fetch;
+      const fallback = await client.getIndex(fail503Fetch, true);
+      expect(fallback.fromCache).toBe(true);
+      expect(fallback.entries[0].name).toBe('07-Ghost');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('queries Jimaku.cc Official API with Authorization + User-Agent and auto-retries HTTP 429', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jimaku-api-'));
+    try {
+      const client = new KitsunekkoClient(tmpDir, {
+        retryDelaysMs: [10, 15],
+        minRequestGapMs: 0,
+      });
+
+      let searchCalls = 0;
+      let capturedAuth = '';
+      const fakeFetch = (async (input: string | URL, init?: RequestInit) => {
+        const url = String(input);
+        const hdrs = (init?.headers || {}) as Record<string, string>;
+        capturedAuth = hdrs.Authorization || '';
+
+        if (url.includes('/api/entries/search')) {
+          searchCalls++;
+          if (searchCalls === 1) {
+            return new Response(JSON.stringify({ code: 429, error: 'Rate limited' }), {
+              status: 429,
+              headers: { 'x-ratelimit-reset-after': '0.01' },
+            });
+          }
+          return new Response(
+            JSON.stringify([
+              {
+                id: 607,
+                name: '07-Ghost',
+                english_name: '07-Ghost',
+                japanese_name: 'セブンゴースト',
+                last_modified: '2024-06-02T22:16:40Z',
+                anilist_id: 5525,
+              },
+            ]),
+            { status: 200 }
+          );
+        }
+
+        if (url.includes('/api/entries/607/files')) {
+          return new Response(
+            JSON.stringify([
+              {
+                name: '[POPGO] 07-GHOST E01.jp.ass',
+                url: '/entry/607/download/%5BPOPGO%5D%2007-GHOST%20E01.jp.ass',
+                size: 22597,
+                last_modified: '2024-06-02T22:16:40Z',
+              },
+            ]),
+            { status: 200 }
+          );
+        }
+
+        return new Response('Not Found', { status: 404 });
+      }) as unknown as typeof fetch;
+
+      const entries = await client.jimakuSearch('07-Ghost', 'test-api-key', fakeFetch);
+      expect(searchCalls).toBe(2);
+      expect(capturedAuth).toBe('test-api-key');
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({ id: 607, name: '07-Ghost', japaneseName: 'セブンゴースト' });
+
+      const files = await client.jimakuListFiles(607, 'test-api-key', fakeFetch);
+      expect(files).toHaveLength(1);
+      expect(files[0].ext).toBe('ass');
+      expect(files[0].url).toBe('https://jimaku.cc/entry/607/download/%5BPOPGO%5D%2007-GHOST%20E01.jp.ass');
+      expect(files[0].sizeText).toBe('22.1 KB');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

@@ -96,6 +96,7 @@ export interface VideoStudioSettings {
   audioPadAfterMs: number;
   defaultSentenceAudioSource: 'clip' | 'tts';
   ffmpegPath: string;
+  jimakuApiKey?: string;
 }
 
 export interface SubtitleCue {
@@ -120,6 +121,15 @@ export interface KitsunekkoAnimeEntry {
   name: string;
   dirParam: string;
   url: string;
+}
+
+export interface JimakuAnimeEntry {
+  id: number;
+  name: string;
+  englishName?: string | null;
+  japaneseName?: string | null;
+  lastModified: string;
+  anilistId?: number | null;
 }
 
 export interface KitsunekkoFileEntry {
@@ -1071,6 +1081,8 @@ export interface DesktopApi {
   }>;
   asbKitsunekkoListFolder: (dirParam: string) => Promise<KitsunekkoFileEntry[]>;
   asbKitsunekkoDownload: (fileUrl: string, fileName: string) => Promise<KitsunekkoDownloadResult>;
+  asbJimakuSearch: (query: string, apiKey?: string) => Promise<JimakuAnimeEntry[]>;
+  asbJimakuListFiles: (entryId: number, apiKey?: string) => Promise<KitsunekkoFileEntry[]>;
   asbBindGuestWebContents: (wcId: number) => Promise<boolean>;
   asbUnbindGuestWebContents: () => Promise<boolean>;
   asbSendVideoCommand: (cmd: {
