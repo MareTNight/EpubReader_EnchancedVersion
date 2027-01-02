@@ -183,6 +183,140 @@ function normalizeUrlInput(raw: string): string {
   return `https://${trimmed}`;
 }
 
+interface SubtitleScriptListProps {
+  listRef: React.RefObject<HTMLDivElement | null>;
+  items: Array<{ cue: SubtitleCue; index: number }>;
+  activeCueIdx: number;
+  focusedCueIndex: number;
+  loopCueId: number | null;
+  offsetMs: number;
+  fontFamily: string;
+  isVi: boolean;
+  onSelectCue: (index: number) => void;
+  onJumpCue: (index: number) => void;
+  onSyncCue: (index: number) => void;
+  onToggleLoopCue: (cueId: number, index: number) => void;
+  onAnalyzeCue: (index: number) => void;
+  onMineCue: (index: number) => void;
+  onSubClick: (e: React.MouseEvent<HTMLElement>, text: string, cueIndex: number) => void;
+  onSubMouseMove: (e: React.MouseEvent<HTMLElement>, text: string, cueIndex: number) => void;
+}
+
+const SubtitleScriptList = React.memo<SubtitleScriptListProps>(
+  ({
+    listRef,
+    items,
+    activeCueIdx,
+    focusedCueIndex,
+    loopCueId,
+    offsetMs,
+    fontFamily,
+    isVi,
+    onSelectCue,
+    onJumpCue,
+    onSyncCue,
+    onToggleLoopCue,
+    onAnalyzeCue,
+    onMineCue,
+    onSubClick,
+    onSubMouseMove,
+  }) => (
+    <div ref={listRef} className="asb-script-list">
+      {items.map(({ cue, index }) => {
+        const isActive = index === activeCueIdx;
+        const isSelected = index === focusedCueIndex;
+        const isLooping = loopCueId === cue.id;
+        const effStartMs = Math.max(0, cue.startMs + offsetMs);
+        return (
+          <div
+            key={cue.id}
+            data-cue-idx={index}
+            className={`asb-cue-row ${isActive ? 'is-active' : ''} ${isSelected && !isActive ? 'is-selected' : ''} ${isLooping ? 'is-looping' : ''}`}
+            onClick={() => onSelectCue(index)}
+          >
+            <div className="asb-cue-head">
+              <button
+                type="button"
+                className="asb-cue-time"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onJumpCue(index);
+                }}
+                title={isVi ? 'Nhảy video tới câu này' : 'Jump video to this line'}
+              >
+                ▶ {formatTimestampDisplay(effStartMs)}
+              </button>
+              <div className="asb-cue-actions">
+                <button
+                  type="button"
+                  className="asb-cue-act-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSyncCue(index);
+                  }}
+                  title={
+                    isVi
+                      ? 'Khớp câu này vào đúng giây hiện tại của video'
+                      : 'Sync subtitle offset to this line'
+                  }
+                >
+                  <Target size={12} />
+                </button>
+                <button
+                  type="button"
+                  className={`asb-cue-act-btn ${isLooping ? 'active' : ''}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleLoopCue(cue.id, index);
+                  }}
+                  title={isVi ? 'Lặp câu này' : 'Loop this line'}
+                >
+                  <Repeat size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="asb-cue-act-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAnalyzeCue(index);
+                  }}
+                  title={
+                    isVi ? 'Phân tích Ngữ pháp & Từ vựng câu này' : 'Analyze grammar & vocab'
+                  }
+                >
+                  <Sparkles size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="asb-cue-act-btn is-mine"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onMineCue(index);
+                  }}
+                  title={
+                    isVi ? 'Tạo thẻ Anki câu này (Ảnh + Audio gốc)' : 'Mine this line to Anki'
+                  }
+                >
+                  <Camera size={12} />
+                </button>
+              </div>
+            </div>
+            <div
+              className="asb-cue-text"
+              style={{ fontFamily }}
+              onClick={(e) => onSubClick(e, cue.text, index)}
+              onMouseMove={(e) => onSubMouseMove(e, cue.text, index)}
+            >
+              {cue.text}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  )
+);
+SubtitleScriptList.displayName = 'SubtitleScriptList';
+
 export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
   settings,
   studyStatuses,
@@ -345,8 +479,10 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     if (!el) return;
     const updateSize = () => {
       const r = el.getBoundingClientRect();
-      if (r.width > 0 && r.height > 0) {
-        setStageSize({ width: Math.round(r.width), height: Math.round(r.height) });
+      const w = Math.round(r.width);
+      const h = Math.round(r.height);
+      if (w > 0 && h > 0) {
+        setStageSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
       }
     };
     updateSize();
@@ -385,6 +521,19 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
 
   const activePrimaryCues = primaryLookup.activeCues;
   const activeCueIdx = primaryLookup.primaryIndex;
+  const activePrimaryKey = useMemo(
+    () => activePrimaryCues.map((c) => c.id).join(','),
+    [activePrimaryCues]
+  );
+  const loopCue = useMemo(
+    () => (loopCueId !== null ? visibleCues.find((c) => c.id === loopCueId) ?? null : null),
+    [visibleCues, loopCueId]
+  );
+  const loopCueIdRef = useRef(loopCueId);
+  loopCueIdRef.current = loopCueId;
+  const hoverPopupRef = useRef(hoverPopup);
+  hoverPopupRef.current = hoverPopup;
+  const lastMirrorKeyRef = useRef('');
 
   // Exact Subtitle Overlay box anchored INSIDE the actual video player frame (Fixes Bugs 1, 2, 5!)
   const overlayBox = useMemo(
@@ -520,14 +669,17 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     [offsetMs, showToast]
   );
 
-  // Sync Ad-Popup Guard & optional FFmpeg detection
+  // Sync Ad-Popup Guard & optional FFmpeg detection independently (never re-probe FFmpeg on Ad Guard toggle)
   useEffect(() => {
     window.desktopApi.asbSetAdPopupGuard(cfg.adPopupGuard).catch(() => {});
+  }, [cfg.adPopupGuard]);
+
+  useEffect(() => {
     window.desktopApi
       .asbDetectFfmpeg(cfg.ffmpegPath)
       .then((res) => setFfmpegInfo(res))
       .catch(() => {});
-  }, [cfg.adPopupGuard, cfg.ffmpegPath]);
+  }, [cfg.ffmpegPath]);
 
   // Listen for Main Process video heartbeats, popup guard counts & Cinema Mode changes
   useEffect(() => {
@@ -551,7 +703,7 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     };
   }, [sourceMode]);
 
-  // Mirror active subtitle into guest video frame as safety net if native fullscreen ever occurs
+  // Mirror active subtitle into guest video frame ONLY when text/visibility/furigana actually changes
   useEffect(() => {
     if (sourceMode !== 'web') return;
     const primaryText = activePrimaryCues.map((c) => c.text).join('\n');
@@ -561,12 +713,16 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     const secondaryText = showSecondarySub
       ? secondaryLookup.activeCues.map((c) => c.text).join('\n')
       : '';
+    const visible = videoState.hasVideo && !blurPrimarySub && Boolean(primaryText || secondaryText);
+    const mirrorKey = `${visible ? '1' : '0'}|${primaryText}|${primaryHtml}|${secondaryText}`;
+    if (mirrorKey === lastMirrorKeyRef.current) return;
+    lastMirrorKeyRef.current = mirrorKey;
     window.desktopApi
       .asbMirrorSubtitle({
         primaryHtml,
         primaryText,
         secondaryText,
-        visible: videoState.hasVideo && !blurPrimarySub && Boolean(primaryText || secondaryText),
+        visible,
       })
       .catch(() => {});
   }, [
@@ -691,9 +847,10 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     };
   }, [sourceMode, webviewUrl, handleWebRouteChanged]);
 
-  // Cleanup on unmount (guaranteed exit fullscreen + cinema mode!)
+  // Cleanup on unmount (guaranteed exit fullscreen + cinema mode + timers!)
   useEffect(() => {
     return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
       audioRingRef.current.stop();
       window.desktopApi.asbSetCinemaMode(false).catch(() => {});
       window.desktopApi.asbUnbindGuestWebContents().catch(() => {});
@@ -786,17 +943,14 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     const nowMs = Date.now();
 
     // 1. Repeat / Loop current cue
-    if (loopCueId !== null) {
-      const loopCue = visibleCues.find((c) => c.id === loopCueId);
-      if (loopCue) {
-        const startSec = Math.max(0, (loopCue.startMs + offsetMs) / 1000);
-        const endSec = (loopCue.endMs + offsetMs) / 1000;
-        if (videoState.currentTime >= endSec - 0.05 && nowMs - lastJumpAtRef.current > 450) {
-          lastJumpAtRef.current = nowMs;
-          sendVideoCmd('seek', startSec);
-        }
-        return;
+    if (loopCue) {
+      const startSec = Math.max(0, (loopCue.startMs + offsetMs) / 1000);
+      const endSec = (loopCue.endMs + offsetMs) / 1000;
+      if (videoState.currentTime >= endSec - 0.05 && nowMs - lastJumpAtRef.current > 450) {
+        lastJumpAtRef.current = nowMs;
+        sendVideoCmd('seek', startSec);
       }
+      return;
     }
 
     // 2. Auto-Pause mode (End or Start of subtitle cue)
@@ -843,16 +997,16 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     visibleCues,
     activePrimaryCues,
     offsetMs,
-    loopCueId,
+    loopCue,
     cfg.autoPauseMode,
     cfg.condensedMode,
     cfg.condensedMinGapMs,
     sendVideoCmd,
   ]);
 
-  // Fetch Kuromoji Furigana on-demand for active overlay cues
+  // Fetch Kuromoji Furigana on-demand for active overlay cues with smooth FIFO cache eviction
   useEffect(() => {
-    if (!cfg.showFurigana || activePrimaryCues.length === 0) return;
+    if (!cfg.showFurigana || !activePrimaryKey) return;
     for (const cue of activePrimaryCues) {
       const text = cue.text;
       if (!text || furiganaMap[text] || furiganaPendingRef.current.has(text)) continue;
@@ -864,8 +1018,15 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
           if (res?.rubyHtml) {
             setFuriganaMap((prev) => {
               const keys = Object.keys(prev);
-              const base = keys.length > 300 ? {} : prev;
-              return { ...base, [text]: res.rubyHtml };
+              if (keys.length >= 300) {
+                const trimmed: Record<string, string> = {};
+                for (let i = keys.length - 240; i < keys.length; i++) {
+                  trimmed[keys[i]] = prev[keys[i]];
+                }
+                trimmed[text] = res.rubyHtml;
+                return trimmed;
+              }
+              return { ...prev, [text]: res.rubyHtml };
             });
           }
         })
@@ -874,7 +1035,8 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
           furiganaPendingRef.current.delete(text);
         });
     }
-  }, [activePrimaryCues, cfg.showFurigana, furiganaMap]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePrimaryKey, cfg.showFurigana]);
 
   // Scroll Script drawer cleanly to a specific cue index
   const scrollToCueIndex = useCallback((idx: number) => {
@@ -1169,6 +1331,9 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     ]
   );
 
+  const openMineModalRef = useRef(openMineModal);
+  openMineModalRef.current = openMineModal;
+
   // Word Lookup on Subtitle Overlay or Side Script
   const triggerSubtitleLookup = useCallback(
     async (
@@ -1180,14 +1345,14 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     ) => {
       const scan = scanTextAtPoint(clientX, clientY, containerEl);
       if (!scan || !scan.textSlice) return;
-      if (scan.textSlice === lastScannedSliceRef.current && hoverPopup) return;
+      if (scan.textSlice === lastScannedSliceRef.current && hoverPopupRef.current) return;
       lastScannedSliceRef.current = scan.textSlice;
 
       try {
         const res = await window.desktopApi.hoverLookup(scan.textSlice, contextSentence);
         if (!res || res.matches.length === 0) return;
 
-        if (cfg.autoPauseOnLookup && !videoStateRef.current.paused && !hoverPopup) {
+        if (cfg.autoPauseOnLookup && !videoStateRef.current.paused && !hoverPopupRef.current) {
           wasPlayingBeforePopupRef.current = true;
           sendVideoCmd('pause');
         }
@@ -1204,7 +1369,7 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
         // ignore
       }
     },
-    [hoverPopup, cfg.autoPauseOnLookup, sendVideoCmd]
+    [cfg.autoPauseOnLookup, sendVideoCmd]
   );
 
   const handleCloseHoverPopup = useCallback(() => {
@@ -1216,21 +1381,23 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     }
   }, [mineModalSeed, sendVideoCmd]);
 
-  const handleSubTextClick = (e: React.MouseEvent<HTMLElement>, text: string, cueIndex: number) => {
-    if (cfg.lookupMode === 'shift-click' && !e.shiftKey) return;
-    if (cfg.lookupMode === 'shift-hover' && !e.shiftKey) return;
-    e.stopPropagation();
-    triggerSubtitleLookup(e.clientX, e.clientY, e.currentTarget, text, cueIndex);
-  };
+  const handleSubTextClick = useCallback(
+    (e: React.MouseEvent<HTMLElement>, text: string, cueIndex: number) => {
+      if (cfg.lookupMode === 'shift-click' && !e.shiftKey) return;
+      if (cfg.lookupMode === 'shift-hover' && !e.shiftKey) return;
+      e.stopPropagation();
+      triggerSubtitleLookup(e.clientX, e.clientY, e.currentTarget, text, cueIndex);
+    },
+    [cfg.lookupMode, triggerSubtitleLookup]
+  );
 
-  const handleSubTextMouseMove = (
-    e: React.MouseEvent<HTMLElement>,
-    text: string,
-    cueIndex: number
-  ) => {
-    if (cfg.lookupMode !== 'shift-hover' || !e.shiftKey) return;
-    triggerSubtitleLookup(e.clientX, e.clientY, e.currentTarget, text, cueIndex);
-  };
+  const handleSubTextMouseMove = useCallback(
+    (e: React.MouseEvent<HTMLElement>, text: string, cueIndex: number) => {
+      if (cfg.lookupMode !== 'shift-hover' || !e.shiftKey) return;
+      triggerSubtitleLookup(e.clientX, e.clientY, e.currentTarget, text, cueIndex);
+    },
+    [cfg.lookupMode, triggerSubtitleLookup]
+  );
 
   // Load parsed subtitle track into primary or secondary slot & record current episode route
   const applySubtitleTrack = useCallback(
@@ -1536,17 +1703,47 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
     );
   };
 
-  const handleSyncToCurrentCue = (cueIdx: number) => {
-    if (cueIdx < 0 || cueIdx >= visibleCues.length) return;
-    const cue = visibleCues[cueIdx];
-    const nextOffset = computeOffsetForCue(cue.startMs, currentTimeMs);
-    setOffsetMs(nextOffset);
-    showToast(
-      isVi
-        ? `🎯 Đã khớp phụ đề theo câu #${cueIdx + 1} (Lệch: ${nextOffset >= 0 ? '+' : ''}${(nextOffset / 1000).toFixed(2)}s)`
-        : `🎯 Synced subtitles to cue #${cueIdx + 1} (Offset: ${nextOffset >= 0 ? '+' : ''}${(nextOffset / 1000).toFixed(2)}s)`
-    );
-  };
+  const handleSyncToCurrentCue = useCallback(
+    (cueIdx: number) => {
+      if (cueIdx < 0 || cueIdx >= visibleCues.length) return;
+      const cue = visibleCues[cueIdx];
+      const liveMs = Math.round(videoStateRef.current.currentTime * 1000);
+      const nextOffset = computeOffsetForCue(cue.startMs, liveMs);
+      setOffsetMs(nextOffset);
+      showToast(
+        isVi
+          ? `🎯 Đã khớp phụ đề theo câu #${cueIdx + 1} (Lệch: ${nextOffset >= 0 ? '+' : ''}${(nextOffset / 1000).toFixed(2)}s)`
+          : `🎯 Synced subtitles to cue #${cueIdx + 1} (Offset: ${nextOffset >= 0 ? '+' : ''}${(nextOffset / 1000).toFixed(2)}s)`
+      );
+    },
+    [visibleCues, showToast, isVi]
+  );
+
+  const handleSelectCueAt = useCallback((idx: number) => {
+    setSelectedCueIndex(idx);
+  }, []);
+
+  const handleToggleLoopCueAt = useCallback(
+    (cueId: number, idx: number) => {
+      if (loopCueIdRef.current === cueId) {
+        setLoopCueId(null);
+      } else {
+        setLoopCueId(cueId);
+        jumpToCue(idx);
+        sendVideoCmd('play');
+      }
+    },
+    [jumpToCue, sendVideoCmd]
+  );
+
+  const handleAnalyzeCueAt = useCallback((idx: number) => {
+    setSelectedCueIndex(idx);
+    setDrawerTab('grammar');
+  }, []);
+
+  const handleMineCueAt = useCallback((idx: number) => {
+    openMineModalRef.current({ cueIndex: idx });
+  }, []);
 
   const handleToggleAutoScroll = () => {
     const next = !autoScrollScript;
@@ -2534,105 +2731,24 @@ export const VideoImmersionView: React.FC<VideoImmersionViewProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <div ref={scriptListRef} className="asb-script-list">
-                      {filteredScriptItems.map(({ cue, index }) => {
-                        const isActive = index === activeCueIdx;
-                        const isSelected = index === focusedCueIndex;
-                        const isLooping = loopCueId === cue.id;
-                        const effStartMs = Math.max(0, cue.startMs + offsetMs);
-                        return (
-                          <div
-                            key={cue.id}
-                            data-cue-idx={index}
-                            className={`asb-cue-row ${isActive ? 'is-active' : ''} ${isSelected && !isActive ? 'is-selected' : ''} ${isLooping ? 'is-looping' : ''}`}
-                            onClick={() => setSelectedCueIndex(index)}
-                          >
-                            <div className="asb-cue-head">
-                              <button
-                                type="button"
-                                className="asb-cue-time"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  jumpToCue(index);
-                                }}
-                                title={isVi ? 'Nhảy video tới câu này' : 'Jump video to this line'}
-                              >
-                                ▶ {formatTimestampDisplay(effStartMs)}
-                              </button>
-                              <div className="asb-cue-actions">
-                                <button
-                                  type="button"
-                                  className="asb-cue-act-btn"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleSyncToCurrentCue(index);
-                                  }}
-                                  title={
-                                    isVi
-                                      ? 'Khớp câu này vào đúng giây hiện tại của video'
-                                      : 'Sync subtitle offset to this line'
-                                  }
-                                >
-                                  <Target size={12} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className={`asb-cue-act-btn ${isLooping ? 'active' : ''}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (loopCueId === cue.id) {
-                                      setLoopCueId(null);
-                                    } else {
-                                      setLoopCueId(cue.id);
-                                      jumpToCue(index);
-                                      sendVideoCmd('play');
-                                    }
-                                  }}
-                                  title={isVi ? 'Lặp câu này' : 'Loop this line'}
-                                >
-                                  <Repeat size={12} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className="asb-cue-act-btn"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setSelectedCueIndex(index);
-                                    setDrawerTab('grammar');
-                                  }}
-                                  title={
-                                    isVi ? 'Phân tích Ngữ pháp & Từ vựng câu này' : 'Analyze grammar & vocab'
-                                  }
-                                >
-                                  <Sparkles size={12} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className="asb-cue-act-btn is-mine"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openMineModal({ cueIndex: index });
-                                  }}
-                                  title={
-                                    isVi ? 'Tạo thẻ Anki câu này (Ảnh + Audio gốc)' : 'Mine this line to Anki'
-                                  }
-                                >
-                                  <Camera size={12} />
-                                </button>
-                              </div>
-                            </div>
-                            <div
-                              className="asb-cue-text"
-                              style={{ fontFamily: settings.fontFamily }}
-                              onClick={(e) => handleSubTextClick(e, cue.text, index)}
-                              onMouseMove={(e) => handleSubTextMouseMove(e, cue.text, index)}
-                            >
-                              {cue.text}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <SubtitleScriptList
+                      listRef={scriptListRef}
+                      items={filteredScriptItems}
+                      activeCueIdx={activeCueIdx}
+                      focusedCueIndex={focusedCueIndex}
+                      loopCueId={loopCueId}
+                      offsetMs={offsetMs}
+                      fontFamily={settings.fontFamily}
+                      isVi={isVi}
+                      onSelectCue={handleSelectCueAt}
+                      onJumpCue={jumpToCue}
+                      onSyncCue={handleSyncToCurrentCue}
+                      onToggleLoopCue={handleToggleLoopCueAt}
+                      onAnalyzeCue={handleAnalyzeCueAt}
+                      onMineCue={handleMineCueAt}
+                      onSubClick={handleSubTextClick}
+                      onSubMouseMove={handleSubTextMouseMove}
+                    />
                   )}
                 </div>
               ) : drawerTab === 'grammar' ? (

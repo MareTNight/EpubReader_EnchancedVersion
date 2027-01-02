@@ -104,15 +104,24 @@ let cinemaAncestors: SimpleDomEl[] = [];
 let lastRectKey = '';
 let mirrorSubState = { primaryHtml: '', primaryText: '', secondaryText: '', visible: false };
 
-function collectVideosDeep(root: SimpleRoot | undefined, out: SimpleVideoEl[] = []): SimpleVideoEl[] {
+let lastShadowScanAt = 0;
+
+function collectVideosDeep(
+  root: SimpleRoot | undefined,
+  allowShadowWalk: boolean,
+  out: SimpleVideoEl[] = []
+): SimpleVideoEl[] {
   if (!root || typeof root.querySelectorAll !== 'function') return out;
   try {
     for (const node of root.querySelectorAll('video')) {
       out.push(node as SimpleVideoEl);
     }
-    for (const el of root.querySelectorAll('*')) {
-      const sr = (el as SimpleDomEl).shadowRoot;
-      if (sr) collectVideosDeep(sr, out);
+    // Fast path: skip expensive querySelectorAll('*') shadow-root crawl whenever direct <video> exists
+    if (out.length === 0 && allowShadowWalk) {
+      for (const el of root.querySelectorAll('*')) {
+        const sr = (el as SimpleDomEl).shadowRoot;
+        if (sr) collectVideosDeep(sr, true, out);
+      }
     }
   } catch {
     // ignore cross-realm edge cases
@@ -135,7 +144,10 @@ function scoreVideo(v: SimpleVideoEl): number {
 }
 
 function pickBestVideo(): SimpleVideoEl | null {
-  const videos = collectVideosDeep(g.document);
+  const now = Date.now();
+  const allowShadow = now - lastShadowScanAt >= 1800;
+  if (allowShadow) lastShadowScanAt = now;
+  const videos = collectVideosDeep(g.document, allowShadow);
   if (videos.length === 0) return null;
   let best: SimpleVideoEl | null = null;
   let bestScore = -1;
@@ -280,7 +292,7 @@ function emitHeartbeat(force = false): void {
     emitNoVideo();
     return;
   }
-  if (!force && lastPaused === v.paused && now - lastSentAt < 65) return;
+  if (!force && lastPaused === v.paused && now - lastSentAt < 110) return;
 
   lastSentAt = now;
   lastPaused = v.paused;
@@ -727,15 +739,20 @@ function startObserver(): void {
   }
 
   if (!pollTimer) {
+    let idleTicks = 0;
     pollTimer = setInterval(() => {
+      idleTicks++;
       if (!trackedVideo) {
-        scanAndTrack();
+        // When no video exists on the page, only scan every ~720ms instead of burning CPU every 120ms
+        if (idleTicks % 4 === 0) {
+          scanAndTrack();
+        }
       } else if (!trackedVideo.paused) {
         emitHeartbeat(false);
-      } else if (isTopFrame && !cinemaActive) {
+      } else if (isTopFrame && !cinemaActive && idleTicks % 3 === 0) {
         emitTopPlayerRect(false);
       }
-    }, 120);
+    }, 180);
   }
 }
 

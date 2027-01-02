@@ -619,7 +619,18 @@ export const VnTexthookerView: React.FC<VnTexthookerViewProps> = ({
         .buildSentenceFurigana(ln.text)
         .then((res) => {
           if (res?.rubyHtml) {
-            setFuriganaMap((prev) => ({ ...prev, [ln.id]: res.rubyHtml }));
+            setFuriganaMap((prev) => {
+              const keys = Object.keys(prev);
+              if (keys.length >= 480) {
+                const trimmed: Record<string, string> = {};
+                for (let i = keys.length - 400; i < keys.length; i++) {
+                  trimmed[keys[i]] = prev[keys[i]];
+                }
+                trimmed[ln.id] = res.rubyHtml;
+                return trimmed;
+              }
+              return { ...prev, [ln.id]: res.rubyHtml };
+            });
           }
         })
         .catch(() => {})

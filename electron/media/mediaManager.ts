@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { Readable } from 'node:stream';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { webContents, type WebContents, type WebFrameMain, type Session } from 'electron';
 
 export interface LocalMediaRegistration {
@@ -121,6 +121,7 @@ export class MediaManager {
   private lastBlockedPopupUrl = '';
   private boundWebContentsSet = new WeakSet<WebContents>();
   private adFilterInstalled = false;
+  private ffmpegCache = new Map<string, FfmpegDetectResult>();
 
   private callbacks: {
     onVideoState: (state: WebVideoHeartbeat) => void;
@@ -269,6 +270,13 @@ export class MediaManager {
         }
         const chunkSize = end - start + 1;
         const nodeStream = fs.createReadStream(filePath, { start, end });
+        request.signal?.addEventListener(
+          'abort',
+          () => {
+            if (!nodeStream.destroyed) nodeStream.destroy();
+          },
+          { once: true }
+        );
         const webStream = Readable.toWeb(nodeStream) as unknown as ReadableStream;
         return new Response(webStream, {
           status: 206,
@@ -282,6 +290,13 @@ export class MediaManager {
       }
 
       const nodeStream = fs.createReadStream(filePath);
+      request.signal?.addEventListener(
+        'abort',
+        () => {
+          if (!nodeStream.destroyed) nodeStream.destroy();
+        },
+        { once: true }
+      );
       const webStream = Readable.toWeb(nodeStream) as unknown as ReadableStream;
       return new Response(webStream, {
         status: 200,
@@ -580,7 +595,11 @@ export class MediaManager {
     }
   }
 
-  detectFfmpeg(preferredPath?: string): FfmpegDetectResult {
+  async detectFfmpeg(preferredPath?: string): Promise<FfmpegDetectResult> {
+    const cacheKey = (preferredPath || '').trim().toLowerCase();
+    const cached = this.ffmpegCache.get(cacheKey);
+    if (cached) return cached;
+
     const candidates: string[] = [];
     if (preferredPath && preferredPath.trim()) candidates.push(preferredPath.trim());
     candidates.push('ffmpeg');
@@ -595,23 +614,36 @@ export class MediaManager {
       'C:\\ProgramData\\chocolatey\\bin\\ffmpeg.exe'
     );
 
+    const probeCandidate = (cand: string): Promise<string | null> =>
+      new Promise((resolve) => {
+        execFile(
+          cand,
+          ['-version'],
+          { encoding: 'utf8', timeout: 3000, windowsHide: true },
+          (err, stdout) => {
+            if (err || !stdout) {
+              resolve(null);
+              return;
+            }
+            const firstLine = stdout.split(/\r?\n/)[0]?.trim() || '';
+            resolve(firstLine || 'ffmpeg');
+          }
+        );
+      });
+
     for (const cand of candidates) {
       if (!cand) continue;
       if (cand !== 'ffmpeg' && !fs.existsSync(cand)) continue;
-      try {
-        const out = execFileSync(cand, ['-version'], {
-          encoding: 'utf8',
-          timeout: 3000,
-          windowsHide: true,
-          stdio: ['ignore', 'pipe', 'ignore'],
-        });
-        const firstLine = (out || '').split(/\r?\n/)[0]?.trim() || '';
-        return { found: true, ffmpegPath: cand, version: firstLine };
-      } catch {
-        // try next
+      const version = await probeCandidate(cand);
+      if (version) {
+        const result: FfmpegDetectResult = { found: true, ffmpegPath: cand, version };
+        this.ffmpegCache.set(cacheKey, result);
+        return result;
       }
     }
-    return { found: false, ffmpegPath: '' };
+    const notFound: FfmpegDetectResult = { found: false, ffmpegPath: '' };
+    this.ffmpegCache.set(cacheKey, notFound);
+    return notFound;
   }
 
   async clipLocalAudioFfmpeg(req: {
@@ -624,7 +656,7 @@ export class MediaManager {
     if (!filePath || !fs.existsSync(filePath)) {
       throw new Error('Không tìm thấy file media local để cắt audio.');
     }
-    const det = this.detectFfmpeg(req.ffmpegPath);
+    const det = await this.detectFfmpeg(req.ffmpegPath);
     if (!det.found) {
       throw new Error('Chưa cài đặt FFmpeg trên máy.');
     }

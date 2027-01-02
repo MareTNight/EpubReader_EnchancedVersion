@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AppSettings,
   AppUpdateCheckResult,
@@ -10,19 +10,45 @@ import type {
   UpdateDownloadProgress,
   VocabDictionaryInfo,
 } from './types';
+import type { GameId, SourceMode } from './components/MiniGamesView';
 import { LibraryView } from './components/LibraryView';
-import { ReaderView } from './components/ReaderView';
-import { SettingsModal } from './components/SettingsModal';
-import { SrsDeckView } from './components/SrsDeckView';
-import { MiniGamesView, type GameId, type SourceMode } from './components/MiniGamesView';
-import { JlptGrammarLibraryView } from './components/JlptGrammarLibraryView';
-import { VnTexthookerView } from './components/VnTexthookerView';
-import { VideoImmersionView } from './components/VideoImmersionView';
-import { DictionaryView } from './components/DictionaryView';
 import { CustomBackgroundLayer } from './components/CustomBackgroundLayer';
 import { Live2DCompanion } from './components/Live2DCompanion';
 import { AudioControlBar } from './components/AudioControlBar';
 import { extractFocusedSentence } from './utils/contextSnippet';
+
+const ReaderView = lazy(() =>
+  import('./components/ReaderView').then((m) => ({ default: m.ReaderView }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const SrsDeckView = lazy(() =>
+  import('./components/SrsDeckView').then((m) => ({ default: m.SrsDeckView }))
+);
+const MiniGamesView = lazy(() =>
+  import('./components/MiniGamesView').then((m) => ({ default: m.MiniGamesView }))
+);
+const JlptGrammarLibraryView = lazy(() =>
+  import('./components/JlptGrammarLibraryView').then((m) => ({
+    default: m.JlptGrammarLibraryView,
+  }))
+);
+const VnTexthookerView = lazy(() =>
+  import('./components/VnTexthookerView').then((m) => ({ default: m.VnTexthookerView }))
+);
+const VideoImmersionView = lazy(() =>
+  import('./components/VideoImmersionView').then((m) => ({ default: m.VideoImmersionView }))
+);
+const DictionaryView = lazy(() =>
+  import('./components/DictionaryView').then((m) => ({ default: m.DictionaryView }))
+);
+
+const LazyViewFallback: React.FC = () => (
+  <div className="app-lazy-loading" role="status" aria-busy="true">
+    <div className="app-lazy-spinner" />
+  </div>
+);
 
 const FALLBACK_SETTINGS: AppSettings = {
   language: 'vi',
@@ -138,6 +164,13 @@ export const App: React.FC = () => {
       setCompanionMood('idle');
       setCompanionBubble(null);
     }, 3200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
+    };
   }, []);
 
   const refreshSrsMeta = useCallback(() => {
@@ -524,7 +557,7 @@ export const App: React.FC = () => {
 
   return (
     <div className={`app-root ${hasCustomBg ? 'has-custom-bg' : ''}`} data-theme={settings.theme}>
-      <CustomBackgroundLayer settings={settings} />
+      <CustomBackgroundLayer settings={settings} paused={videoStudioOpen} />
 
       <div className="app-foreground">
         {updateInfo?.hasUpdate && !updateBannerDismissed && (
@@ -602,6 +635,7 @@ export const App: React.FC = () => {
           </div>
         )}
 
+        <Suspense fallback={<LazyViewFallback />}>
         {videoStudioOpen ? (
           <VideoImmersionView
             settings={settings}
@@ -753,6 +787,7 @@ export const App: React.FC = () => {
             }
           />
         )}
+        </Suspense>
       </div>
 
       <div style={videoStudioOpen ? { display: 'none' } : undefined}>
@@ -760,28 +795,31 @@ export const App: React.FC = () => {
           settings={settings}
           mood={companionMood}
           bubbleText={companionBubble}
+          paused={videoStudioOpen}
           onHide={() => handleUpdateSettings({ l2dEnabled: false })}
         />
       </div>
 
       {dictOpen && (
         <div className="jisho-overlay-layer">
-          <DictionaryView
-            settings={settings}
-            initialQuery={dictInitialQuery}
-            dictReady={Boolean(dictInfo?.loaded)}
-            vocabReady={Boolean(vocabDictInfo?.loaded)}
-            minedKeys={minedKeys}
-            ankiAddedKeys={ankiAddedKeys}
-            ankiPendingKeys={ankiPendingKeys}
-            onBack={() => {
-              setDictOpen(false);
-              refreshSrsMeta();
-            }}
-            onUpdateSettings={handleUpdateSettings}
-            onMineCard={handleMineCard}
-            onCompanionReact={triggerCompanion}
-          />
+          <Suspense fallback={<LazyViewFallback />}>
+            <DictionaryView
+              settings={settings}
+              initialQuery={dictInitialQuery}
+              dictReady={Boolean(dictInfo?.loaded)}
+              vocabReady={Boolean(vocabDictInfo?.loaded)}
+              minedKeys={minedKeys}
+              ankiAddedKeys={ankiAddedKeys}
+              ankiPendingKeys={ankiPendingKeys}
+              onBack={() => {
+                setDictOpen(false);
+                refreshSrsMeta();
+              }}
+              onUpdateSettings={handleUpdateSettings}
+              onMineCard={handleMineCard}
+              onCompanionReact={triggerCompanion}
+            />
+          </Suspense>
         </div>
       )}
 
@@ -802,23 +840,25 @@ export const App: React.FC = () => {
       )}
 
       {settingsOpen && (
-        <SettingsModal
-          settings={settings}
-          dictInfo={dictInfo}
-          vocabDictInfo={vocabDictInfo}
-          appVersion={appVersion}
-          updateInfo={updateInfo}
-          updateChecking={updateChecking}
-          updateInstalling={updateInstalling}
-          updateProgress={updateProgress}
-          onCheckForUpdate={() => handleCheckForUpdate(false)}
-          onInstallUpdate={handleInstallUpdate}
-          onUpdateSettings={handleUpdateSettings}
-          onImportDictionary={handleImportDictionary}
-          onResetDictionary={handleResetDictionary}
-          onBackupImported={reloadUserData}
-          onClose={() => setSettingsOpen(false)}
-        />
+        <Suspense fallback={null}>
+          <SettingsModal
+            settings={settings}
+            dictInfo={dictInfo}
+            vocabDictInfo={vocabDictInfo}
+            appVersion={appVersion}
+            updateInfo={updateInfo}
+            updateChecking={updateChecking}
+            updateInstalling={updateInstalling}
+            updateProgress={updateProgress}
+            onCheckForUpdate={() => handleCheckForUpdate(false)}
+            onInstallUpdate={handleInstallUpdate}
+            onUpdateSettings={handleUpdateSettings}
+            onImportDictionary={handleImportDictionary}
+            onResetDictionary={handleResetDictionary}
+            onBackupImported={reloadUserData}
+            onClose={() => setSettingsOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   );

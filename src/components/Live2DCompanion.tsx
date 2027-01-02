@@ -1,8 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { EyeOff, Move } from 'lucide-react';
 import type { AppSettings, CompanionMood } from '../types';
 import { subscribeAudioLevel } from '../utils/audioPlayer';
-import { CubismLive2DCanvas } from './CubismLive2DCanvas';
+
+const CubismLive2DCanvas = lazy(() =>
+  import('./CubismLive2DCanvas').then((m) => ({ default: m.CubismLive2DCanvas }))
+);
 
 import chibiIdleUrl from '../assets/companion/chibi_idle.png';
 import chibiBlinkUrl from '../assets/companion/chibi_blink.png';
@@ -13,6 +16,7 @@ interface Live2DCompanionProps {
   settings: AppSettings;
   mood: CompanionMood;
   bubbleText: string | null;
+  paused?: boolean;
   onHide: () => void;
 }
 
@@ -133,6 +137,7 @@ export const Live2DCompanion: React.FC<Live2DCompanionProps> = ({
   settings,
   mood,
   bubbleText,
+  paused = false,
   onHide,
 }) => {
   const [pos, setPos] = useState({ x: 18, y: 48 });
@@ -205,10 +210,11 @@ export const Live2DCompanion: React.FC<Live2DCompanionProps> = ({
     };
   }, [settings.l2dMode, webglFailed]);
 
-  // Cursor tracking for Chibi rig
+  // Cursor tracking for Chibi rig (disabled while paused)
   useEffect(() => {
-    if (settings.l2dMode !== 'builtin-sakura') return;
+    if (paused || settings.l2dMode !== 'builtin-sakura') return;
     const onMove = (e: MouseEvent) => {
+      if (document.hidden) return;
       const el = widgetRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
@@ -221,11 +227,11 @@ export const Live2DCompanion: React.FC<Live2DCompanionProps> = ({
     };
     window.addEventListener('mousemove', onMove, { passive: true });
     return () => window.removeEventListener('mousemove', onMove);
-  }, [settings.l2dMode]);
+  }, [paused, settings.l2dMode]);
 
-  // WebGL 60fps Live2D ArtMesh Loop (Chibi mode)
+  // WebGL 60fps Live2D ArtMesh Loop (Chibi mode — paused cleanly when hidden)
   useEffect(() => {
-    if (!settings.l2dEnabled || settings.l2dMode !== 'builtin-sakura') return;
+    if (paused || !settings.l2dEnabled || settings.l2dMode !== 'builtin-sakura') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -352,7 +358,7 @@ export const Live2DCompanion: React.FC<Live2DCompanionProps> = ({
       if (ibo) gl.deleteBuffer(ibo);
       gl.deleteProgram(prog);
     };
-  }, [settings.l2dEnabled, settings.l2dMode]);
+  }, [paused, settings.l2dEnabled, settings.l2dMode]);
 
   if (!settings.l2dEnabled) return null;
 
@@ -438,13 +444,16 @@ export const Live2DCompanion: React.FC<Live2DCompanionProps> = ({
               <span className="sp-3">✦</span>
             </div>
           )}
-          <CubismLive2DCanvas
-            modelUrl={cubismModelUrl}
-            mood={isHappy ? 'happy' : mood}
-            width={240}
-            height={310}
-            onPat={triggerSparkle}
-          />
+          <Suspense fallback={null}>
+            <CubismLive2DCanvas
+              modelUrl={cubismModelUrl}
+              mood={isHappy ? 'happy' : mood}
+              width={240}
+              height={310}
+              paused={paused}
+              onPat={triggerSparkle}
+            />
+          </Suspense>
         </div>
       ) : settings.l2dMode === 'custom-html' && settings.l2dCustomUrl ? (
         <iframe

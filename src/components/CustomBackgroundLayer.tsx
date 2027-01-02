@@ -3,17 +3,36 @@ import type { AppSettings } from '../types';
 
 interface CustomBackgroundLayerProps {
   settings: AppSettings;
+  paused?: boolean;
 }
 
-export const CustomBackgroundLayer: React.FC<CustomBackgroundLayerProps> = ({ settings }) => {
+export const CustomBackgroundLayer: React.FC<CustomBackgroundLayerProps> = ({
+  settings,
+  paused = false,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const bgType = settings.customBgType;
+
+  // Pause background wallpaper <video> whenever covered (e.g. Anime Studio) or window minimized
+  useEffect(() => {
+    const syncVideo = () => {
+      const v = videoRef.current;
+      if (!v) return;
+      if (paused || document.hidden) v.pause();
+      else v.play().catch(() => {});
+    };
+    syncVideo();
+    document.addEventListener('visibilitychange', syncVideo);
+    return () => document.removeEventListener('visibilitychange', syncVideo);
+  }, [paused, bgType, settings.customBgUrl]);
 
   useEffect(() => {
     if (
-      bgType !== 'ambient-sakura' &&
-      bgType !== 'ambient-rain' &&
-      bgType !== 'ambient-stars'
+      paused ||
+      (bgType !== 'ambient-sakura' &&
+        bgType !== 'ambient-rain' &&
+        bgType !== 'ambient-stars')
     ) {
       return;
     }
@@ -49,6 +68,10 @@ export const CustomBackgroundLayer: React.FC<CustomBackgroundLayerProps> = ({ se
     }));
 
     const draw = (t: number) => {
+      if (document.hidden) {
+        rafId = requestAnimationFrame(draw);
+        return;
+      }
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
       for (const p of particles) {
@@ -96,7 +119,7 @@ export const CustomBackgroundLayer: React.FC<CustomBackgroundLayerProps> = ({ se
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resize);
     };
-  }, [bgType]);
+  }, [bgType, paused]);
 
   if (bgType === 'none') return null;
 
@@ -112,10 +135,11 @@ export const CustomBackgroundLayer: React.FC<CustomBackgroundLayerProps> = ({ se
       )}
       {bgType === 'video' && settings.customBgUrl && (
         <video
+          ref={videoRef}
           src={settings.customBgUrl}
           className="custom-bg-media"
           style={mediaStyle}
-          autoPlay
+          autoPlay={!paused}
           loop
           muted
           playsInline

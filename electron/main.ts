@@ -131,6 +131,19 @@ function startGrammarWorker(): void {
 
   grammarWorker.on('error', (err) => {
     console.error('[GrammarWorker] Error:', err);
+    for (const [id, req] of pendingWorkerReqs) {
+      req.reject(err instanceof Error ? err : new Error(String(err)));
+      pendingWorkerReqs.delete(id);
+    }
+  });
+
+  grammarWorker.on('exit', (code) => {
+    if (code !== 0) {
+      for (const [id, req] of pendingWorkerReqs) {
+        req.reject(new Error(`Grammar worker exited with code ${code}`));
+        pendingWorkerReqs.delete(id);
+      }
+    }
   });
 
   const userData = app.getPath('userData');
@@ -1071,7 +1084,7 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'FFmpeg Executable', extensions: ['exe'] }],
     });
     if (res.canceled || res.filePaths.length === 0) return null;
-    const det = mediaManager.detectFfmpeg(res.filePaths[0]);
+    const det = await mediaManager.detectFfmpeg(res.filePaths[0]);
     if (det.found) {
       const cur = studyStore.getSettings();
       studyStore.saveSettings({
@@ -1220,12 +1233,18 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
+  if (mediaManager) {
+    mediaManager.unbindGuestWebContents();
+  }
   if (vnManager) {
     vnManager.dispose();
   }
 });
 
 app.on('window-all-closed', () => {
+  if (mediaManager) {
+    mediaManager.unbindGuestWebContents();
+  }
   if (vnManager) {
     vnManager.dispose();
   }

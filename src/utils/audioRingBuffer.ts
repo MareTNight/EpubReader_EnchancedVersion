@@ -131,6 +131,7 @@ export class VideoAudioRingBuffer {
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private processorNode: ScriptProcessorNode | null = null;
   private silentGain: GainNode | null = null;
+  private monoScratch: Float32Array | null = null;
   private active = false;
 
   constructor(maxBufferSec = 35, targetSampleRate = 24000) {
@@ -319,7 +320,10 @@ export class VideoAudioRingBuffer {
       const inBuf = ev.inputBuffer;
       const ch0 = inBuf.getChannelData(0);
       const ch1 = inBuf.numberOfChannels > 1 ? inBuf.getChannelData(1) : null;
-      const mono = new Float32Array(ch0.length);
+      if (!this.monoScratch || this.monoScratch.length !== ch0.length) {
+        this.monoScratch = new Float32Array(ch0.length);
+      }
+      const mono = this.monoScratch;
       if (ch1) {
         for (let i = 0; i < ch0.length; i++) {
           mono[i] = (ch0[i] + ch1[i]) * 0.5;

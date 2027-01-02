@@ -11153,3 +11153,28 @@ mark.gr-mark.gr-active {
     grid-template-columns: 1fr;
   }
 }
+
+.app-lazy-loading {
+  width: 100%;
+  height: 100%;
+  min-height: 240px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg);
+}
+
+.app-lazy-spinner {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  animation: ttsuLazySpin 0.75s linear infinite;
+}
+
+@keyframes ttsuLazySpin {
+  to {
+    transform: rotate(360deg);
+  }
+}

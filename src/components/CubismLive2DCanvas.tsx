@@ -11,6 +11,7 @@ interface CubismLive2DCanvasProps {
   mood: CompanionMood;
   width?: number;
   height?: number;
+  paused?: boolean;
   onPat?: () => void;
 }
 
@@ -19,6 +20,7 @@ export const CubismLive2DCanvas: React.FC<CubismLive2DCanvasProps> = ({
   mood,
   width = 250,
   height = 320,
+  paused = false,
   onPat,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -28,6 +30,9 @@ export const CubismLive2DCanvas: React.FC<CubismLive2DCanvasProps> = ({
   const speakingRef = useRef(false);
   const eyeOpenRef = useRef(1);
   const modelRef = useRef<any>(null);
+  const pixiAppRef = useRef<PIXI.Application | null>(null);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
 
   // Subscribe to real-time Web Audio RMS amplitude (0 while loading/silent!)
   useEffect(() => {
@@ -37,33 +42,52 @@ export const CubismLive2DCanvas: React.FC<CubismLive2DCanvasProps> = ({
     });
   }, []);
 
-  // Natural smooth blinking loop (needed for models like Hibiki whose EyeBlink group is empty)
+  // Pause PixiJS 60fps WebGL ticker completely when hidden (e.g. Anime Studio or minimized window) -> 0% GPU waste!
   useEffect(() => {
+    const syncTicker = () => {
+      const app = pixiAppRef.current;
+      if (!app || !app.ticker) return;
+      const shouldPause = paused || document.hidden;
+      if (shouldPause) {
+        if (app.ticker.started) app.ticker.stop();
+      } else {
+        if (!app.ticker.started) app.ticker.start();
+      }
+    };
+    syncTicker();
+    document.addEventListener('visibilitychange', syncTicker);
+    return () => document.removeEventListener('visibilitychange', syncTicker);
+  }, [paused]);
+
+  // Natural smooth blinking loop (pauses cleanly when hidden/paused)
+  useEffect(() => {
+    if (paused) return;
     let rafId = 0;
     let nextBlinkAt = performance.now() + 2200;
     let blinkStartAt = 0;
     const BLINK_DURATION = 165;
 
     const tick = (now: number) => {
-      if (blinkStartAt > 0) {
-        const p = (now - blinkStartAt) / BLINK_DURATION;
-        if (p >= 1) {
-          eyeOpenRef.current = 1;
-          blinkStartAt = 0;
-          nextBlinkAt = now + (Math.random() < 0.2 ? 180 : 2400 + Math.random() * 3400);
-        } else {
-          // Smooth V-curve close & open
-          eyeOpenRef.current = Math.abs(p * 2 - 1);
+      if (!document.hidden && !pausedRef.current) {
+        if (blinkStartAt > 0) {
+          const p = (now - blinkStartAt) / BLINK_DURATION;
+          if (p >= 1) {
+            eyeOpenRef.current = 1;
+            blinkStartAt = 0;
+            nextBlinkAt = now + (Math.random() < 0.2 ? 180 : 2400 + Math.random() * 3400);
+          } else {
+            eyeOpenRef.current = Math.abs(p * 2 - 1);
+          }
+        } else if (now >= nextBlinkAt) {
+          blinkStartAt = now;
         }
-      } else if (now >= nextBlinkAt) {
-        blinkStartAt = now;
       }
       rafId = requestAnimationFrame(tick);
     };
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, []);
+  }, [paused]);
 
   // React to app mood changes (Quiz / SRS / Mining)
   useEffect(() => {
@@ -120,6 +144,10 @@ export const CubismLive2DCanvas: React.FC<CubismLive2DCanvasProps> = ({
           backgroundAlpha: 0,
           antialias: true,
         });
+        pixiAppRef.current = app;
+        if (pausedRef.current || document.hidden) {
+          app.ticker?.stop();
+        }
 
         const model = await Live2DModel.from(modelUrl, {
           autoInteract: false,
@@ -172,9 +200,9 @@ export const CubismLive2DCanvas: React.FC<CubismLive2DCanvasProps> = ({
           });
         }
 
-        // Smooth full-window cursor eye & head tracking
+        // Smooth full-window cursor eye & head tracking (skipped when paused/hidden)
         const onMouseMove = (e: MouseEvent) => {
-          if (!canvas || !modelRef.current) return;
+          if (pausedRef.current || document.hidden || !canvas || !modelRef.current) return;
           const rect = canvas.getBoundingClientRect();
           const localX = e.clientX - rect.left;
           const localY = e.clientY - rect.top;
@@ -193,9 +221,12 @@ export const CubismLive2DCanvas: React.FC<CubismLive2DCanvasProps> = ({
     return () => {
       disposed = true;
       removeMouseListener?.();
+      pixiAppRef.current = null;
       if (modelRef.current) {
         try {
-          modelRef.current.destroy();
+          if (modelRef.current.internalModel?.motionManager) {
+            modelRef.current.destroy();
+          }
         } catch {
           // ignore
         }
